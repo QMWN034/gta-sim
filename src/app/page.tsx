@@ -202,7 +202,7 @@ function createRoadTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 5);
+  tex.repeat.set(1, 14);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
@@ -304,7 +304,12 @@ function buildTrafficMesh(isStreetcar: boolean, colorHex: string): THREE.Group {
       new THREE.MeshBasicMaterial({ color: '#fef08a' })
     );
     hl.position.set(0, 1.1, -6.8);
-    g.add(lower, upper, windows, hl);
+    const roofBeacon = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 0.25, 1.4),
+      new THREE.MeshBasicMaterial({ color: "#fb7185" })
+    );
+    roofBeacon.position.set(0, 3.0, 0);
+    g.add(lower, upper, windows, hl, roofBeacon);
     return g;
   }
 
@@ -834,6 +839,19 @@ export default function Home() {
           geo.computeVertexNormals();
 
           const mat = isRunway ? runwayMat : isElevated ? gardinerMat : streetMat;
+
+          if (!isRunway && pts.length >= 2 && scene.children.length < 9500) {
+            const stripePts: THREE.Vector3[] = [];
+            for (let k = 0; k < pts.length; k++) {
+              stripePts.push(new THREE.Vector3(pts[k][0], y + 0.14, pts[k][1]));
+            }
+            const stripeColor = isElevated ? 0xfbbf24 : 0xe2e8f0;
+            const stripeLine = new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints(stripePts),
+              new THREE.LineBasicMaterial({ color: stripeColor, transparent: true, opacity: isElevated ? 0.85 : 0.42 })
+            );
+            scene.add(stripeLine);
+          }
           scene.add(new THREE.Mesh(geo, mat));
 
           if (isElevated && leftRail.length > 1) {
@@ -902,8 +920,8 @@ export default function Home() {
 
         // Spawn 34 live AI vehicles + TTC streetcars
         const npcColors = ['#94a3b8', '#1e293b', '#facc15', '#38bdf8', '#e2e8f0', '#475569'];
-        for (let i = 0; i < Math.min(34, drivablePaths.length); i++) {
-          const item = drivablePaths[(i * 7) % drivablePaths.length];
+        for (let i = 0; i < Math.min(90, drivablePaths.length * 2); i++) {
+          const item = drivablePaths[(i * 3) % drivablePaths.length];
           const isStreetcar =
             !item.isElevated &&
             i % 6 === 0 &&
@@ -911,7 +929,7 @@ export default function Home() {
           const color = npcColors[i % npcColors.length];
           const mesh = buildTrafficMesh(isStreetcar, color);
           const y = item.isElevated ? 11.35 : 0.55;
-          const segIdx = Math.floor(item.pts.length * 0.3) % (item.pts.length - 1);
+          const segIdx = Math.floor(((i * 0.37) % 1) * Math.max(1, item.pts.length - 1));
           const [ax, az] = item.pts[segIdx];
           mesh.position.set(ax, y, az);
           scene.add(mesh);
@@ -1089,7 +1107,7 @@ export default function Home() {
         const rz = (npc.mesh.position.z - cz) * scale;
         if (Math.abs(rx) < half && Math.abs(rz) < half) {
           ctx.fillStyle = npc.isStreetcar ? '#ef4444' : '#38bdf8';
-          ctx.fillRect(rx - 1.5, rz - 1.5, 3, 3);
+          ctx.fillRect(rx - 2.2, rz - 2.2, 4.4, 4.4);
         }
       }
 
