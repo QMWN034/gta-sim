@@ -774,9 +774,10 @@ export default function Home() {
         const nodeCounts = new Map<string, { x: number; z: number; count: number; angle: number }>();
         for (const road of data.roads) {
           const pts = road.points;
-          if (pts.length < 2) continue;
+          if (pts.length < 2 || road.type === 'motorway_link' || road.type === 'trunk_link') continue;
           const isRunway = road.type === 'runway' || road.type === 'taxiway';
-          const isElevated = !isRunway && road.elevation > 1;
+          const isLinkRamp = road.type === 'motorway_link' || road.type === 'trunk_link';
+          const isElevated = !isRunway && !isLinkRamp && road.elevation > 1;
           if (!isElevated && !isRunway && (road.type === 'primary' || road.type === 'secondary' || road.type === 'tertiary')) {
             for (const idx of [0, pts.length - 1]) {
               const [nx, nz] = pts[idx];
@@ -815,13 +816,14 @@ export default function Home() {
 
         for (const road of data.roads) {
           const pts = road.points;
-          if (pts.length < 2) continue;
+          if (pts.length < 2 || road.type === 'motorway_link' || road.type === 'trunk_link') continue;
 
           // Skip unanchored link ramps that caused floating "ghost ramps" across avenues
           if (road.type === 'motorway_link' || road.type === 'trunk_link') continue;
 
           const isRunway = road.type === 'runway' || road.type === 'taxiway';
-          const isElevated = !isRunway && road.elevation > 1;
+          const isLinkRamp = road.type === 'motorway_link' || road.type === 'trunk_link';
+          const isElevated = !isRunway && !isLinkRamp && road.elevation > 1;
           const microY = 0.55 + (road.id % 9) * 0.004;
           const baseY = isElevated ? 11.5 : microY;
           const { lanes, halfW: roadHalfW } = classifyTorontoRoad(road, isElevated);
@@ -1018,7 +1020,7 @@ export default function Home() {
         // Spawn 220 dense Toronto vehicles across inner/outer lanes + TTC streetcars + Beck taxis + TPS cruisers
         const npcColors = ['#94a3b8', '#1e293b', '#38bdf8', '#e2e8f0', '#475569', '#0f172a', '#cbd5e1'];
         if (drivablePaths.length > 0) {
-          for (let i = 0; i < 220; i++) {
+          for (let i = 0; i < 420; i++) {
             const item = drivablePaths[(i * 5 + Math.floor(i / 25)) % drivablePaths.length];
             const isStreetcar =
               !item.isElevated &&
