@@ -674,9 +674,10 @@ export default function Home() {
 
         const streetMat = new THREE.MeshStandardMaterial({
           map: roadTex,
-          roughness: 0.84,
+          roughness: 0.82,
+          side: THREE.DoubleSide,
           polygonOffset: true,
-          polygonOffsetFactor: -1,
+          polygonOffsetFactor: -2,
         });
         const crosswalkMat = new THREE.MeshStandardMaterial({
           map: crosswalkTex,
@@ -685,16 +686,19 @@ export default function Home() {
           polygonOffsetFactor: -2,
         });
         const gardinerMat = new THREE.MeshStandardMaterial({
-          color: '#343c48',
-          roughness: 0.65,
-          metalness: 0.25,
+          map: roadTex,
+          color: 0xdbeafe,
+          roughness: 0.68,
+          metalness: 0.15,
+          side: THREE.DoubleSide,
         });
         const pillarMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.8 });
         const runwayMat = new THREE.MeshStandardMaterial({
           map: runwayTex,
           roughness: 0.9,
+          side: THREE.DoubleSide,
           polygonOffset: true,
-          polygonOffsetFactor: -1,
+          polygonOffsetFactor: -2,
         });
         const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6, roughness: 0.4 });
         const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
@@ -713,7 +717,7 @@ export default function Home() {
           const isRunway = road.type === 'runway' || road.type === 'taxiway';
           const isMotorway = road.type === 'motorway' || road.type === 'motorway_link' || road.type === 'trunk';
           const isElevated = !isRunway && road.elevation > 1;
-          const y = isElevated ? Math.max(road.elevation, 11) : 0.55;
+          const y = isElevated ? 11.5 : 0.35;
           const halfW = road.width * (isMotorway ? 0.95 : isRunway ? 1.1 : 0.68);
 
           if (!isRunway && pts.length >= 4 && (isElevated || road.type === 'primary' || road.type === 'secondary')) {
