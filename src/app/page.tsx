@@ -111,14 +111,14 @@ function seededRand(seed: number) {
 function classifyTorontoRoad(road: RoadSegment, isElevated: boolean): { lanes: 2 | 3 | 4; halfW: number } {
   const n = (road.name || "").toLowerCase();
   if (isElevated || road.type === "motorway" || road.type === "trunk") {
-    return { lanes: 3, halfW: 6.2 }; // 3 lanes per Gardiner direction (6 lanes total across both decks)
+    return { lanes: 3, halfW: 5.5 }; // 3 lanes per Gardiner direction (6 lanes total across both decks)
   }
   if (
     road.type === "primary" ||
     road.type === "secondary" ||
     /spadina|university|lake shore|queens quay|bay|yonge|jarvis|front|king|queen|bremner|adelaide|richmond|dundas|bathurst|york/i.test(n)
   ) {
-    return { lanes: road.oneway ? 3 : 4, halfW: road.oneway ? 5.8 : 7.2 };
+    return { lanes: road.oneway ? 2 : 3, halfW: road.oneway ? 4.5 : 5.6 };
   }
   return { lanes: 2, halfW: 4.4 };
 }
@@ -180,7 +180,7 @@ function createTorontoLaneTexture(lanes: 2 | 3 | 4, oneway: boolean): THREE.Canv
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, lanes === 3 ? 7 : 10);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 16; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   return tex;
 }
 
@@ -232,7 +232,7 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 16; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   return tex;
 }
 
@@ -640,7 +640,7 @@ export default function Home() {
     domeRoof.scale.set(1, 0.44, 1);
     domeRoof.position.y = 34;
     domeGroup.add(domeBowl, domeRoof);
-    domeGroup.position.set(-155, 0, 55);
+    domeGroup.position.set(-155, -14, 55); domeGroup.scale.set(0.75, 0.45, 0.75);
     scene.add(domeGroup);
 
     const fcpTower = new THREE.Mesh(
@@ -703,7 +703,7 @@ export default function Home() {
           map: tex,
           emissiveMap: tex,
           emissive: new THREE.Color(0x131924),
-          emissiveIntensity: 0.28,
+          emissiveIntensity: 0.06,
           roughness: 0.82,
           side: THREE.DoubleSide,
         });
@@ -793,7 +793,7 @@ export default function Home() {
           map: intersectionTex,
           emissiveMap: intersectionTex,
           emissive: new THREE.Color(0x131924),
-          emissiveIntensity: 0.28,
+          emissiveIntensity: 0.06,
           roughness: 0.82,
         });
         const pillarMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.8 });
@@ -931,7 +931,7 @@ export default function Home() {
                 scene.add(col);
               }
 
-              if (i % 60 === 0 && scene.children.length < 8500) {
+              if (i % 36 === 0 && scene.children.length < 16000) {
                 const gantry = new THREE.Group();
                 const leftPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 7, 8), lampPoleMat);
                 leftPost.position.set(halfW + 0.6, 3.5, 0);
@@ -1058,7 +1058,7 @@ export default function Home() {
         // Spawn 220 dense Toronto vehicles across inner/outer lanes + TTC streetcars + Beck taxis + TPS cruisers
         const npcColors = ['#94a3b8', '#1e293b', '#38bdf8', '#e2e8f0', '#475569', '#0f172a', '#cbd5e1'];
         if (drivablePaths.length > 0) {
-          for (let i = 0; i < 420; i++) {
+          for (let i = 0; i < 650; i++) {
             const item = drivablePaths[(i * 5 + Math.floor(i / 25)) % drivablePaths.length];
             const isStreetcar =
               !item.isElevated &&
@@ -1321,7 +1321,7 @@ export default function Home() {
       const sec = now * 0.001;
       for (let i = 0; i < signalNodes.length; i++) {
         const sig = signalNodes[i];
-        const t = (sec + sig.phaseOffset) % 14;
+        const t = (sec + sig.phaseOffset) % 18;
         if (t < 6) {
           sig.nsGreenActive = true;
           sig.ewGreenActive = false;
