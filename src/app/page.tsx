@@ -44,7 +44,42 @@ type RoadSample = {
   y: number;
   halfW: number;
   name: string;
+  type: string;
   isElevated: boolean;
+  oneway: boolean;
+};
+
+type SignalNode = {
+  x: number;
+  z: number;
+  phaseOffset: number;
+  nsGreenActive: boolean;
+  ewGreenActive: boolean;
+  nsRed: THREE.MeshBasicMaterial;
+  nsYellow: THREE.MeshBasicMaterial;
+  nsGreen: THREE.MeshBasicMaterial;
+  ewRed: THREE.MeshBasicMaterial;
+  ewYellow: THREE.MeshBasicMaterial;
+  ewGreen: THREE.MeshBasicMaterial;
+};
+
+type NpcVehicle = {
+  mesh: THREE.Group;
+  path: [number, number][];
+  segIdx: number;
+  t: number;
+  speed: number;
+  maxSpeed: number;
+  laneOffset: number;
+  isStreetcar: boolean;
+  y: number;
+};
+
+type InfractionEvent = {
+  id: number;
+  code: string;
+  label: string;
+  points: number;
 };
 
 type PresetZone = {
@@ -79,13 +114,17 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
   const ctx = canvas.getContext('2d')!;
 
   const palettes = {
-    glass: ['#18293d', '#1f344d', '#142233', '#253c57'],
-    stone: ['#39424f', '#46505e', '#2f3641', '#505b6b'],
-    brick: ['#543b35', '#473530', '#61463f', '#3d302d'],
+    glass: ['#16293d', '#1e364f', '#122233', '#243f5c'],
+    stone: ['#3a4452', '#475363', '#303845', '#525f70'],
+    brick: ['#5c3e37', '#4d3731', '#694941', '#42322e'],
   };
   const baseList = palettes[style];
   ctx.fillStyle = baseList[Math.floor(rand() * baseList.length)];
   ctx.fillRect(0, 0, 256, 512);
+
+  // Warm ground-floor retail band
+  ctx.fillStyle = 'rgba(255, 224, 160, 0.28)';
+  ctx.fillRect(0, 476, 256, 36);
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
   for (let x = 0; x < 256; x += 32) ctx.fillRect(x, 0, 1, 512);
@@ -94,9 +133,9 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
   const cols = style === 'glass' ? 8 : 6;
   const colW = 256 / cols;
   const rowH = style === 'brick' ? 20 : 14;
-  const litProb = style === 'glass' ? 0.34 : style === 'stone' ? 0.2 : 0.13;
+  const litProb = style === 'glass' ? 0.36 : style === 'stone' ? 0.22 : 0.14;
 
-  for (let y = 6; y < 506; y += rowH) {
+  for (let y = 6; y < 470; y += rowH) {
     const floorLit = rand() < 0.25;
     for (let c = 0; c < cols; c++) {
       const x = c * colW + 4;
@@ -104,7 +143,7 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
       const r = rand();
       if (r < litProb * (floorLit ? 1.5 : 0.68)) {
         ctx.fillStyle =
-          r < litProb * 0.48 ? 'rgba(255, 228, 168, 0.58)' : 'rgba(186, 230, 253, 0.38)';
+          r < litProb * 0.48 ? 'rgba(255, 228, 168, 0.65)' : 'rgba(186, 230, 253, 0.42)';
       } else {
         ctx.fillStyle = 'rgba(9, 14, 24, 0.6)';
       }
@@ -122,39 +161,95 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
 
 function createRoadTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#2d3542';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#1e242d';
+  ctx.fillRect(0, 0, 512, 512);
 
   const rand = seededRand(404);
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.08)';
-    ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
+  for (let i = 0; i < 5500; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.1)';
+    ctx.fillRect(rand() * 512, rand() * 512, 2, 2);
   }
 
-  // Sidewalk curbs
-  ctx.fillStyle = '#64748b';
-  ctx.fillRect(0, 0, 18, 256);
-  ctx.fillRect(238, 0, 18, 256);
+  // Light concrete sidewalks + crisp curb shadow
+  ctx.fillStyle = '#738094';
+  ctx.fillRect(0, 0, 42, 512);
+  ctx.fillRect(470, 0, 42, 512);
+  ctx.fillStyle = '#0f131a';
+  ctx.fillRect(42, 0, 5, 512);
+  ctx.fillRect(465, 0, 5, 512);
 
-  // Crisp white lane dividers
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.42)';
-  ctx.fillRect(74, 0, 2, 256);
-  ctx.fillRect(180, 0, 2, 256);
+  // White edge lines
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+  ctx.fillRect(54, 0, 4, 512);
+  ctx.fillRect(454, 0, 4, 512);
 
-  // Subtle dashed amber center line
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.75)';
-  for (let y = 10; y < 256; y += 44) {
-    ctx.fillRect(126, y, 4, 20);
+  // Dashed lane lines
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.55)';
+  for (let y = 16; y < 512; y += 72) {
+    ctx.fillRect(154, y, 4, 34);
+    ctx.fillRect(354, y, 4, 34);
   }
+
+  // Ontario double yellow center line
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(251, 0, 3.5, 512);
+  ctx.fillRect(257.5, 0, 3.5, 512);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createCrosswalkTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1e242d';
+  ctx.fillRect(0, 0, 256, 128);
+
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+  ctx.fillRect(16, 10, 224, 10);
+  for (let x = 22; x < 230; x += 28) {
+    ctx.fillRect(x, 34, 15, 76);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHighwaySignTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#065f46';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#ecfdf5';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 496, 112);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, 256, 62);
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText('↓   GARDINER EXPY   ↓', 256, 102);
+
+  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -165,16 +260,13 @@ function createRunwayTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  // Billy Bishop dark weathered tarmac (no highway yellow lines)
   ctx.fillStyle = '#333b47';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Edge stripes in aviation white
   ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
   ctx.fillRect(10, 0, 6, 256);
   ctx.fillRect(240, 0, 6, 256);
 
-  // Dashed runway centerline
   ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
   for (let y = 14; y < 256; y += 64) {
     ctx.fillRect(124, y, 8, 34);
@@ -186,6 +278,58 @@ function createRunwayTexture(): THREE.CanvasTexture {
   tex.repeat.set(1, 12);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function buildTrafficMesh(isStreetcar: boolean, colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  if (isStreetcar) {
+    // TTC Flexity red-and-white streetcar
+    const lower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.55, 1.45, 13.5),
+      new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.3 })
+    );
+    lower.position.y = 0.95;
+    const upper = new THREE.Mesh(
+      new THREE.BoxGeometry(2.45, 1.25, 13.2),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3 })
+    );
+    upper.position.y = 2.25;
+    const windows = new THREE.Mesh(
+      new THREE.BoxGeometry(2.52, 0.75, 12.2),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.8 })
+    );
+    windows.position.y = 2.2;
+    const hl = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 0.25, 0.15),
+      new THREE.MeshBasicMaterial({ color: '#fef08a' })
+    );
+    hl.position.set(0, 1.1, -6.8);
+    g.add(lower, upper, windows, hl);
+    return g;
+  }
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.95, 0.8, 4.3),
+    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.55 })
+  );
+  body.position.y = 0.82;
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(1.62, 0.55, 2.1),
+    new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.85 })
+  );
+  cabin.position.set(0, 1.45, -0.15);
+  const hl = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.16, 0.12),
+    new THREE.MeshBasicMaterial({ color: '#fef9c3' })
+  );
+  hl.position.set(0, 0.85, -2.18);
+  const tl = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.16, 0.12),
+    new THREE.MeshBasicMaterial({ color: '#ef4444' })
+  );
+  tl.position.set(0, 0.85, 2.18);
+  g.add(body, cabin, hl, tl);
+  return g;
 }
 
 function closestPointOnSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
@@ -220,9 +364,13 @@ export default function Home() {
     gear: 'P' as 'P' | 'R' | 'D',
     elevationM: 0.6,
     streetName: 'Bremner Blvd',
+    speedLimit: 50,
     onGardiner: false,
     cameraMode: 'chase' as 'chase' | 'hood' | 'orbit',
     activeZone: 'bremner',
+    demerits: 0,
+    wantedStars: 0,
+    infractions: [] as InfractionEvent[],
     ready: false,
   });
 
@@ -238,17 +386,18 @@ export default function Home() {
     let disposed = false;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2('#1b2d45', 0.00014);
+    scene.fog = new THREE.FogExp2('#15263d', 0.000075);
 
-    // Warm blue-hour Toronto sky dome
-    const skyGeo = new THREE.SphereGeometry(18000, 32, 20);
+    // Crisp sunset-to-twilight sky dome (depthTest false so it never clips into fog)
+    const skyGeo = new THREE.SphereGeometry(14000, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
       uniforms: {
-        zenith: { value: new THREE.Color('#0c192e') },
-        horizon: { value: new THREE.Color('#47648a') },
-        glow: { value: new THREE.Color('#e09963') },
+        zenith: { value: new THREE.Color('#0b1c36') },
+        midSky: { value: new THREE.Color('#2b5282') },
+        horizon: { value: new THREE.Color('#e28a58') },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -260,15 +409,15 @@ export default function Home() {
       `,
       fragmentShader: `
         uniform vec3 zenith;
+        uniform vec3 midSky;
         uniform vec3 horizon;
-        uniform vec3 glow;
         varying vec3 vWorldPos;
         void main() {
           vec3 d = normalize(vWorldPos);
           float h = clamp(d.y, 0.0, 1.0);
-          vec3 base = mix(horizon, zenith, pow(h, 0.58));
-          float sunBand = pow(max(dot(d, normalize(vec3(0.68, 0.14, -0.72))), 0.0), 10.0);
-          gl_FragColor = vec4(base + glow * sunBand * 0.58, 1.0);
+          vec3 lower = mix(horizon, midSky, smoothstep(0.0, 0.22, h));
+          vec3 col = mix(lower, zenith, smoothstep(0.18, 0.75, h));
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
@@ -286,32 +435,39 @@ export default function Home() {
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.24;
+    renderer.toneMappingExposure = 1.25;
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2 - 0.02;
 
-    scene.add(new THREE.HemisphereLight('#dcebfa', '#2c3a4f', 1.35));
-    const sun = new THREE.DirectionalLight('#ffedd5', 2.45);
+    scene.add(new THREE.HemisphereLight('#e0f2fe', '#334155', 1.45));
+    const sun = new THREE.DirectionalLight('#ffedd5', 2.5);
     sun.position.set(1900, 1500, -1450);
     scene.add(sun);
 
-    // Lake Ontario + land ground
+    // Lake Ontario + high-contrast city ground base + Harbourfront seawall
     const lake = new THREE.Mesh(
       new THREE.PlaneGeometry(32000, 32000).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#0e2d47', roughness: 0.25, metalness: 0.65 })
+      new THREE.MeshStandardMaterial({ color: '#0c3554', roughness: 0.22, metalness: 0.7 })
     );
-    lake.position.y = -2.2;
+    lake.position.y = -2.0;
     scene.add(lake);
 
     const land = new THREE.Mesh(
-      new THREE.PlaneGeometry(6400, 4100).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#394352', roughness: 0.92 })
+      new THREE.PlaneGeometry(6600, 4200).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.9 })
     );
-    land.position.set(0, -0.35, -700);
+    land.position.set(0, -0.25, -1715);
     scene.add(land);
+
+    const seawall = new THREE.Mesh(
+      new THREE.BoxGeometry(6600, 2.4, 8),
+      new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.75 })
+    );
+    seawall.position.set(0, -0.8, 385);
+    scene.add(seawall);
 
     // Hero Toronto landmarks
     const towerGroup = new THREE.Group();
@@ -409,6 +565,8 @@ export default function Home() {
     const elevatedSamples: RoadSample[] = [];
     const gardinerPolylines: [number, number][][] = [];
     const localPolylines: [number, number][][] = [];
+    const signalNodes: SignalNode[] = [];
+    const npcs: NpcVehicle[] = [];
 
     const keys = new Set<string>();
     const clearKeys = () => keys.clear();
@@ -437,6 +595,9 @@ export default function Home() {
 
     const roadTex = createRoadTexture();
     const runwayTex = createRunwayTexture();
+    const crosswalkTex = createCrosswalkTexture();
+    const highwaySignTex = createHighwaySignTexture('SPADINA / YONGE');
+
     const facadePool: THREE.MeshStandardMaterial[] = ['glass', 'stone', 'brick'].flatMap((style) =>
       [1, 2, 3, 4].map(
         (n) =>
@@ -454,6 +615,18 @@ export default function Home() {
     let lastTime = performance.now();
     let hudAccum = 0;
     let activeLayer: 0 | 1 = 0;
+    let demerits = 0;
+    let infractionsList: InfractionEvent[] = [];
+    let infSeq = 1;
+    const infractionCooldowns = new Map<string, number>();
+
+    const recordInfraction = (code: string, label: string, points: number, nowMs: number) => {
+      const lastAt = infractionCooldowns.get(code) || 0;
+      if (nowMs - lastAt < 4500) return;
+      infractionCooldowns.set(code, nowMs);
+      demerits += points;
+      infractionsList = [{ id: infSeq++, code, label, points }, ...infractionsList].slice(0, 3);
+    };
 
     const snapToNearestRoad = (targetX: number, targetZ: number, layer: 0 | 1) => {
       const pool = layer === 1 ? elevatedSamples : groundSamples;
@@ -470,10 +643,17 @@ export default function Home() {
       }
       if (best) {
         activeLayer = layer;
+        const dx = best.bx - best.ax;
+        const dz = best.bz - best.az;
+        const len = Math.hypot(dx, dz) || 1;
+        // Offset laterally into the right-hand driving lane away from center pillars
+        const laneShift = layer === 1 ? 3.2 : 2.4;
+        const rx = (-dz / len) * laneShift;
+        const rz = (dx / len) * laneShift;
         const y = layer === 1 ? best.y + 0.35 : best.y;
-        car.position.set((best.ax + best.bx) * 0.5, y, (best.az + best.bz) * 0.5);
+        car.position.set((best.ax + best.bx) * 0.5 + rx, y, (best.az + best.bz) * 0.5 + rz);
         currentY = y;
-        heading = Math.atan2(-(best.bx - best.ax), -(best.bz - best.az));
+        heading = Math.atan2(-dx, -dz);
         car.rotation.y = heading;
         speed = 0;
       }
@@ -493,12 +673,18 @@ export default function Home() {
           polygonOffset: true,
           polygonOffsetFactor: -1,
         });
+        const crosswalkMat = new THREE.MeshStandardMaterial({
+          map: crosswalkTex,
+          roughness: 0.82,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        });
         const gardinerMat = new THREE.MeshStandardMaterial({
           color: '#343c48',
           roughness: 0.65,
           metalness: 0.25,
         });
-        const pillarMat = new THREE.MeshStandardMaterial({ color: '#586475', roughness: 0.8 });
+        const pillarMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.8 });
         const runwayMat = new THREE.MeshStandardMaterial({
           map: runwayTex,
           roughness: 0.9,
@@ -508,6 +694,12 @@ export default function Home() {
         const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6, roughness: 0.4 });
         const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
         const railMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
+        const trunkMat = new THREE.MeshStandardMaterial({ color: '#4a3728', roughness: 0.9 });
+        const canopyMat = new THREE.MeshStandardMaterial({ color: '#274c37', roughness: 0.85 });
+        const signMat = new THREE.MeshBasicMaterial({ map: highwaySignTex });
+
+        const nodeCounts = new Map<string, { x: number; z: number; count: number; angle: number }>();
+        const drivablePaths: { pts: [number, number][]; isElevated: boolean; name: string }[] = [];
 
         for (const road of data.roads) {
           const pts = road.points;
@@ -517,10 +709,29 @@ export default function Home() {
           const isMotorway = road.type === 'motorway' || road.type === 'motorway_link' || road.type === 'trunk';
           const isElevated = !isRunway && road.elevation > 1;
           const y = isElevated ? Math.max(road.elevation, 11) : 0.55;
-          const halfW = road.width * (isMotorway ? 0.95 : isRunway ? 1.1 : 0.62);
+          const halfW = road.width * (isMotorway ? 0.95 : isRunway ? 1.1 : 0.68);
+
+          if (!isRunway && pts.length >= 4 && (isElevated || road.type === 'primary' || road.type === 'secondary')) {
+            drivablePaths.push({ pts, isElevated, name: road.name });
+          }
 
           if (isElevated) gardinerPolylines.push(pts);
-          else if (!isRunway && (road.type === 'primary' || road.type === 'secondary')) localPolylines.push(pts);
+          else if (!isRunway && (road.type === 'primary' || road.type === 'secondary')) {
+            localPolylines.push(pts);
+            for (const idx of [0, pts.length - 1]) {
+              const [nx, nz] = pts[idx];
+              const key = `${Math.round(nx / 8) * 8},${Math.round(nz / 8) * 8}`;
+              const prev = nodeCounts.get(key);
+              const nextPt = pts[idx === 0 ? 1 : pts.length - 2];
+              const ang = Math.atan2(nextPt[0] - nx, nextPt[1] - nz);
+              nodeCounts.set(key, {
+                x: nx,
+                z: nz,
+                count: (prev?.count || 0) + 1,
+                angle: ang,
+              });
+            }
+          }
 
           const positions: number[] = [];
           const uvs: number[] = [];
@@ -543,7 +754,7 @@ export default function Home() {
             const px = -dz * halfW;
             const pz = dx * halfW;
             positions.push(x + px, y, z + pz, x - px, y, z - pz);
-            const v = distSoFar / (isRunway ? 60 : 26);
+            const v = distSoFar / (isRunway ? 60 : 28);
             uvs.push(0, v, 1, v);
 
             if (isElevated) {
@@ -562,14 +773,35 @@ export default function Home() {
                 y,
                 halfW: isElevated ? halfW : halfW + 3.5,
                 name: road.name || (isRunway ? 'Billy Bishop YTZ' : 'Downtown St'),
+                type: road.type,
                 isElevated,
+                oneway: road.oneway,
               });
             }
 
-            if (isElevated && i % 5 === 0 && y > 4) {
-              const col = new THREE.Mesh(new THREE.BoxGeometry(2.3, y, 2.3), pillarMat);
-              col.position.set(x, y * 0.5, z);
-              scene.add(col);
+            // Place Gardiner support pillars on the OUTER edges (never through the road surface)
+            if (isElevated && i % 6 === 0 && y > 4) {
+              for (const side of [-1, 1]) {
+                const col = new THREE.Mesh(new THREE.BoxGeometry(1.6, y - 0.4, 1.6), pillarMat);
+                col.position.set(x + (-dz) * (halfW + 1.1) * side, (y - 0.4) * 0.5, z + dx * (halfW + 1.1) * side);
+                scene.add(col);
+              }
+
+              if (i % 24 === 0 && scene.children.length < 7800) {
+                const gantry = new THREE.Group();
+                const leftPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 7, 8), lampPoleMat);
+                leftPost.position.set(halfW + 0.6, 3.5, 0);
+                const rightPost = leftPost.clone();
+                rightPost.position.set(-(halfW + 0.6), 3.5, 0);
+                const crossbar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 1.6, 0.3, 0.3), lampPoleMat);
+                crossbar.position.set(0, 6.8, 0);
+                const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.5, 2.4, 0.25), signMat);
+                signBoard.position.set(0, 6.4, 0);
+                gantry.add(leftPost, rightPost, crossbar, signBoard);
+                gantry.position.set(x, y, z);
+                gantry.rotation.y = Math.atan2(dx, dz);
+                scene.add(gantry);
+              }
             }
 
             if (
@@ -577,13 +809,21 @@ export default function Home() {
               !isRunway &&
               (road.type === 'primary' || road.type === 'secondary') &&
               i % 7 === 0 &&
-              scene.children.length < 7500
+              scene.children.length < 7800
             ) {
               const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 7.5, 6), lampPoleMat);
               pole.position.set(x + px * 0.96, y + 3.75, z + pz * 0.96);
               const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 0.4), lampGlowMat);
               bulb.position.set(x + px * 0.86, y + 7.5, z + pz * 0.86);
               scene.add(pole, bulb);
+
+              if (i % 14 === 0) {
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 3.2, 6), trunkMat);
+                trunk.position.set(x - px * 1.06, y + 1.6, z - pz * 1.06);
+                const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.3, 1), canopyMat);
+                crown.position.set(x - px * 1.06, y + 4.4, z - pz * 1.06);
+                scene.add(trunk, crown);
+              }
             }
           }
 
@@ -600,6 +840,93 @@ export default function Home() {
             scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(leftRail), railMat));
             scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rightRail), railMat));
           }
+        }
+
+        // Traffic lights + crosswalks at major intersections
+        const poleBoxGeo = new THREE.BoxGeometry(0.45, 1.35, 0.35);
+        const bulbGeo = new THREE.SphereGeometry(0.14, 8, 8);
+        const housingMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.5 });
+
+        for (const [, node] of nodeCounts) {
+          if (node.count < 2 || signalNodes.length >= 65) continue;
+
+          const cw = new THREE.Mesh(new THREE.PlaneGeometry(14, 6.5).rotateX(-Math.PI / 2), crosswalkMat);
+          cw.position.set(node.x, 0.58, node.z);
+          cw.rotation.y = node.angle;
+          scene.add(cw);
+
+          const nsRed = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+          const nsYellow = new THREE.MeshBasicMaterial({ color: '#451a03' });
+          const nsGreen = new THREE.MeshBasicMaterial({ color: '#052e16' });
+          const ewRed = new THREE.MeshBasicMaterial({ color: '#450a0a' });
+          const ewYellow = new THREE.MeshBasicMaterial({ color: '#451a03' });
+          const ewGreen = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+
+          for (const side of [-1, 1]) {
+            const sigGroup = new THREE.Group();
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.5, 6), lampPoleMat);
+            post.position.set(0, 3.25, 0);
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 0.14), lampPoleMat);
+            arm.position.set(-side * 2.0, 6.2, 0);
+
+            const box = new THREE.Mesh(poleBoxGeo, housingMat);
+            box.position.set(-side * 3.6, 5.7, 0);
+
+            const rBulb = new THREE.Mesh(bulbGeo, side === 1 ? nsRed : ewRed);
+            rBulb.position.set(-side * 3.6, 6.08, 0.18);
+            const yBulb = new THREE.Mesh(bulbGeo, side === 1 ? nsYellow : ewYellow);
+            yBulb.position.set(-side * 3.6, 5.7, 0.18);
+            const gBulb = new THREE.Mesh(bulbGeo, side === 1 ? nsGreen : ewGreen);
+            gBulb.position.set(-side * 3.6, 5.32, 0.18);
+
+            sigGroup.add(post, arm, box, rBulb, yBulb, gBulb);
+            sigGroup.position.set(node.x + side * 7.8, 0.55, node.z + side * 7.8);
+            sigGroup.rotation.y = node.angle + (side === 1 ? 0 : Math.PI / 2);
+            scene.add(sigGroup);
+          }
+
+          signalNodes.push({
+            x: node.x,
+            z: node.z,
+            phaseOffset: Math.abs(Math.round(node.x + node.z)) % 14,
+            nsGreenActive: false,
+            ewGreenActive: true,
+            nsRed,
+            nsYellow,
+            nsGreen,
+            ewRed,
+            ewYellow,
+            ewGreen,
+          });
+        }
+
+        // Spawn 34 live AI vehicles + TTC streetcars
+        const npcColors = ['#94a3b8', '#1e293b', '#facc15', '#38bdf8', '#e2e8f0', '#475569'];
+        for (let i = 0; i < Math.min(34, drivablePaths.length); i++) {
+          const item = drivablePaths[(i * 7) % drivablePaths.length];
+          const isStreetcar =
+            !item.isElevated &&
+            i % 6 === 0 &&
+            /king|queen|spadina|college|dundas|bathurst/i.test(item.name || '');
+          const color = npcColors[i % npcColors.length];
+          const mesh = buildTrafficMesh(isStreetcar, color);
+          const y = item.isElevated ? 11.35 : 0.55;
+          const segIdx = Math.floor(item.pts.length * 0.3) % (item.pts.length - 1);
+          const [ax, az] = item.pts[segIdx];
+          mesh.position.set(ax, y, az);
+          scene.add(mesh);
+
+          npcs.push({
+            mesh,
+            path: item.pts,
+            segIdx,
+            t: 0,
+            speed: item.isElevated ? 24 : 11,
+            maxSpeed: item.isElevated ? 26 : isStreetcar ? 10 : 13,
+            laneOffset: isStreetcar ? 0 : item.isElevated ? 3.2 : 2.3,
+            isStreetcar,
+            y,
+          });
         }
 
         const roofMat = new THREE.MeshStandardMaterial({ color: '#1b2433', roughness: 0.88 });
@@ -671,7 +998,12 @@ export default function Home() {
       let bestY = 0.55;
       let bestDistSq = Infinity;
       let bestName = '';
+      let bestLimit = activeLayer === 1 ? 100 : 50;
+      let wrongWay = false;
       let foundOnLayer = false;
+
+      const carFwdX = -Math.sin(heading);
+      const carFwdZ = -Math.cos(heading);
 
       for (let i = 0; i < pool.length; i++) {
         const s = pool[i];
@@ -680,7 +1012,16 @@ export default function Home() {
           bestDistSq = distSq;
           bestY = s.y;
           bestName = s.name;
+          bestLimit = activeLayer === 1 ? 100 : s.type === 'primary' ? 60 : 50;
           foundOnLayer = true;
+
+          if (s.oneway) {
+            const sdx = s.bx - s.ax;
+            const sdz = s.bz - s.az;
+            const slen = Math.hypot(sdx, sdz) || 1;
+            const dot = (carFwdX * sdx + carFwdZ * sdz) / slen;
+            wrongWay = dot < -0.55;
+          }
         }
       }
 
@@ -689,7 +1030,13 @@ export default function Home() {
         return sampleRoadAt(x, z);
       }
 
-      return { y: foundOnLayer ? bestY : 0.55, name: bestName, isElevated: activeLayer === 1 };
+      return {
+        y: foundOnLayer ? bestY : 0.55,
+        name: bestName,
+        limit: bestLimit,
+        wrongWay,
+        isElevated: activeLayer === 1,
+      };
     };
 
     const drawRadar = (cx: number, cz: number, carHeading: number) => {
@@ -736,21 +1083,17 @@ export default function Home() {
         ctx.stroke();
       }
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(-cx * scale, -cz * scale, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+      // Show live AI traffic blips on radar
+      for (const npc of npcs) {
+        const rx = (npc.mesh.position.x - cx) * scale;
+        const rz = (npc.mesh.position.z - cz) * scale;
+        if (Math.abs(rx) < half && Math.abs(rz) < half) {
+          ctx.fillStyle = npc.isStreetcar ? '#ef4444' : '#38bdf8';
+          ctx.fillRect(rx - 1.5, rz - 1.5, 3, 3);
+        }
+      }
 
       ctx.restore();
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(half, 0);
-      ctx.lineTo(half, size);
-      ctx.moveTo(0, half);
-      ctx.lineTo(size, half);
-      ctx.stroke();
 
       ctx.save();
       ctx.translate(half, half);
@@ -778,12 +1121,107 @@ export default function Home() {
     let lastTeleportSeq = 0;
     let lastDeckToggle = 0;
     let activeStreet = 'Bremner Blvd';
+    let activeLimit = 50;
     let onGardiner = false;
 
     const animate = (now: number) => {
       animationId = requestAnimationFrame(animate);
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
+
+      // Cycle traffic lights
+      const sec = now * 0.001;
+      for (let i = 0; i < signalNodes.length; i++) {
+        const sig = signalNodes[i];
+        const t = (sec + sig.phaseOffset) % 14;
+        if (t < 6) {
+          sig.nsGreenActive = true;
+          sig.ewGreenActive = false;
+          sig.nsGreen.color.set('#22c55e');
+          sig.nsYellow.color.set('#451a03');
+          sig.nsRed.color.set('#450a0a');
+          sig.ewGreen.color.set('#052e16');
+          sig.ewYellow.color.set('#451a03');
+          sig.ewRed.color.set('#ef4444');
+        } else if (t < 7) {
+          sig.nsGreenActive = false;
+          sig.ewGreenActive = false;
+          sig.nsGreen.color.set('#052e16');
+          sig.nsYellow.color.set('#facc15');
+          sig.nsRed.color.set('#450a0a');
+          sig.ewGreen.color.set('#052e16');
+          sig.ewYellow.color.set('#451a03');
+          sig.ewRed.color.set('#ef4444');
+        } else if (t < 13) {
+          sig.nsGreenActive = false;
+          sig.ewGreenActive = true;
+          sig.nsGreen.color.set('#052e16');
+          sig.nsYellow.color.set('#451a03');
+          sig.nsRed.color.set('#ef4444');
+          sig.ewGreen.color.set('#22c55e');
+          sig.ewYellow.color.set('#451a03');
+          sig.ewRed.color.set('#450a0a');
+        } else {
+          sig.nsGreenActive = false;
+          sig.ewGreenActive = false;
+          sig.nsGreen.color.set('#052e16');
+          sig.nsYellow.color.set('#451a03');
+          sig.nsRed.color.set('#ef4444');
+          sig.ewGreen.color.set('#052e16');
+          sig.ewYellow.color.set('#facc15');
+          sig.ewRed.color.set('#450a0a');
+        }
+      }
+
+      // Update AI traffic + TTC streetcars
+      for (let i = 0; i < npcs.length; i++) {
+        const npc = npcs[i];
+        const a = npc.path[npc.segIdx];
+        const b = npc.path[(npc.segIdx + 1) % npc.path.length];
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const segLen = Math.hypot(dx, dz) || 1;
+        const dirX = dx / segLen;
+        const dirZ = dz / segLen;
+
+        // Check if approaching a red light or the player car
+        let blocked = false;
+        const nx = npc.mesh.position.x;
+        const nz = npc.mesh.position.z;
+
+        if (Math.hypot(nx - car.position.x, nz - car.position.z) < (npc.isStreetcar ? 14 : 9) && Math.abs(npc.y - currentY) < 3) {
+          blocked = true;
+        }
+
+        if (!blocked && npc.y < 4) {
+          for (let s = 0; s < signalNodes.length; s++) {
+            const sig = signalNodes[s];
+            const dSig = Math.hypot(sig.x - nx, sig.z - nz);
+            if (dSig < 12 && dSig > 3) {
+              const movingNS = Math.abs(dirZ) >= Math.abs(dirX);
+              const hasGreen = movingNS ? sig.nsGreenActive : sig.ewGreenActive;
+              if (!hasGreen) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+        }
+
+        const targetSpd = blocked ? 0 : npc.maxSpeed;
+        npc.speed += (targetSpd - npc.speed) * Math.min(1, dt * 4);
+        npc.t += (npc.speed * dt) / segLen;
+
+        if (npc.t >= 1) {
+          npc.t = 0;
+          npc.segIdx = (npc.segIdx + 1) % (npc.path.length - 1);
+        }
+
+        const rx = -dirZ * npc.laneOffset;
+        const rz = dirX * npc.laneOffset;
+        npc.mesh.position.set(a[0] + dx * npc.t + rx, npc.y, a[1] + dz * npc.t + rz);
+        npc.mesh.rotation.y = Math.atan2(-dx, -dz);
+      }
 
       if (teleportRef.current.seq !== lastTeleportSeq) {
         lastTeleportSeq = teleportRef.current.seq;
@@ -828,7 +1266,48 @@ export default function Home() {
       const targetY = roadInfo.isElevated ? roadInfo.y + 0.35 : roadInfo.y;
       currentY += (targetY - currentY) * Math.min(1, dt * 10);
       if (roadInfo.name) activeStreet = roadInfo.name;
+      activeLimit = roadInfo.limit;
       onGardiner = roadInfo.isElevated || currentY > 6;
+
+      // Ontario HTA Rule-Breaking Checks
+      const kmhNow = Math.abs(speed) * 3.6;
+      if (kmhNow > activeLimit + 22) {
+        recordInfraction('HTA-128', `SPEEDING (${Math.round(kmhNow)} IN ${activeLimit} ZONE)`, 3, now);
+      }
+      if (roadInfo.wrongWay && kmhNow > 18) {
+        recordInfraction('HTA-153', 'WRONG-WAY ONE-WAY STREET', 3, now);
+      }
+      if (!onGardiner && kmhNow > 25) {
+        const carFwdX = -Math.sin(heading);
+        const carFwdZ = -Math.cos(heading);
+        const movingNS = Math.abs(carFwdZ) >= Math.abs(carFwdX);
+        for (let s = 0; s < signalNodes.length; s++) {
+          const sig = signalNodes[s];
+          if (Math.hypot(sig.x - nextX, sig.z - nextZ) < 6.5) {
+            const hasGreen = movingNS ? sig.nsGreenActive : sig.ewGreenActive;
+            if (!hasGreen) {
+              recordInfraction('HTA-144', 'RED LIGHT CAMERA VIOLATION', 3, now);
+            }
+            break;
+          }
+        }
+      }
+
+      // NPC collision check
+      for (let i = 0; i < npcs.length; i++) {
+        const npc = npcs[i];
+        if (Math.abs(npc.y - currentY) > 2.5) continue;
+        const hitDist = npc.isStreetcar ? 5.2 : 3.2;
+        const dx = nextX - npc.mesh.position.x;
+        const dz = nextZ - npc.mesh.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < hitDist && d > 0.01) {
+          nextX += (dx / d) * (hitDist - d + 0.2);
+          nextZ += (dz / d) * (hitDist - d + 0.2);
+          speed *= -0.25;
+          recordInfraction('HTA-130', npc.isStreetcar ? 'TTC STREETCAR COLLISION' : 'TRAFFIC COLLISION', 4, now);
+        }
+      }
 
       const carRadius = 1.35;
       for (let i = 0; i < colliders.length; i++) {
@@ -905,13 +1384,18 @@ export default function Home() {
         drawRadar(nextX, nextZ, heading);
         const kmh = Math.round(Math.abs(speed) * 3.6);
         const gear = kmh === 0 ? 'P' : speed < 0 ? 'R' : 'D';
+        const wantedStars = Math.min(5, Math.floor(demerits / 3));
         setHud((prev) => ({
           ...prev,
           speedKmh: kmh,
           gear,
           elevationM: Number(currentY.toFixed(1)),
           streetName: activeStreet,
+          speedLimit: activeLimit,
           onGardiner,
+          demerits,
+          wantedStars,
+          infractions: infractionsList,
         }));
       }
 
@@ -935,6 +1419,8 @@ export default function Home() {
     };
   }, []);
 
+  const isSpeeding = hud.speedKmh > hud.speedLimit + 10;
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#060b14] font-mono text-zinc-100 select-none">
       <div ref={mountRef} className="h-full w-full" />
@@ -943,7 +1429,7 @@ export default function Home() {
         <div className="absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-t from-[#060b14] via-[#060b14]/55 to-transparent p-8 sm:p-12">
           <div className="flex items-center justify-between border-b border-white/15 pb-4 text-[11px] tracking-[0.22em] text-zinc-400 uppercase">
             <span>43.6426° N · 79.3871° W</span>
-            <span>OFFLINE OSM GEOMETRY · WEBGL</span>
+            <span>ONTARIO HTA TELEMETRY · LIVE TRAFFIC</span>
           </div>
 
           <div className="max-w-xl">
@@ -954,7 +1440,7 @@ export default function Home() {
               GTA-SIM // YYZ
             </h1>
             <p className="mt-3 font-sans text-sm leading-relaxed text-zinc-300">
-              Downtown Toronto street grid, Gardiner Expressway upper deck, and Billy Bishop waterfront rendered from baked OpenStreetMap footprints.
+              Live Toronto traffic, red-and-white TTC streetcars, cycling intersection signals, and Ontario Highway Traffic Act infraction tracking.
             </p>
             <div className="mt-6 flex items-center gap-4">
               <button
@@ -965,20 +1451,61 @@ export default function Home() {
                 Enter Simulation
               </button>
               <span className="text-[11px] tracking-widest text-zinc-400 uppercase">
-                {hud.ready ? 'MAP READY' : 'INDEXING SECTORS...'}
+                {hud.ready ? 'MAP & TRAFFIC READY' : 'SPAWNING SECTORS...'}
               </span>
             </div>
           </div>
         </div>
       )}
 
+      {/* Top Bar: Street + Speed Sign + Wanted/Demerit Feed + District Selector */}
       <div className="pointer-events-none absolute top-0 right-0 left-0 flex items-start justify-between p-5">
-        <div className="border-l-2 border-amber-400 bg-[#070b12]/85 px-3.5 py-2 backdrop-blur-sm">
-          <div className="text-[10px] tracking-[0.24em] text-zinc-400 uppercase">
-            {hud.onGardiner ? 'LAYER 01 // ELEVATED EXPRESSWAY' : 'LAYER 00 // SURFACE GRID'}
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-stretch gap-3">
+            <div className="border-l-2 border-amber-400 bg-[#070b12]/85 px-3.5 py-2 backdrop-blur-sm">
+              <div className="text-[10px] tracking-[0.24em] text-zinc-400 uppercase">
+                {hud.onGardiner ? 'LAYER 01 // ELEVATED EXPRESSWAY' : 'LAYER 00 // SURFACE GRID'}
+              </div>
+              <div className="mt-0.5 font-sans text-base font-semibold tracking-tight text-white">
+                {hud.streetName}
+              </div>
+            </div>
+
+            <div
+              className={`flex flex-col items-center justify-center border-2 px-2.5 py-1 font-sans transition ${
+                isSpeeding
+                  ? 'border-rose-500 bg-rose-950/90 text-rose-100'
+                  : 'border-zinc-900 bg-white text-zinc-950'
+              }`}
+            >
+              <span className="text-[8px] font-extrabold tracking-tighter uppercase">MAX</span>
+              <span className="text-lg leading-none font-black">{hud.speedLimit}</span>
+              <span className="text-[7px] font-bold uppercase">km/h</span>
+            </div>
           </div>
-          <div className="mt-0.5 font-sans text-base font-semibold tracking-tight text-white">
-            {hud.streetName}
+
+          {/* Wanted / Demerit Points & Live HTA Infraction Log */}
+          <div className="border border-white/15 bg-[#070b12]/85 px-3 py-2 backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-4 text-[10px] tracking-widest uppercase">
+              <span className="text-zinc-400">TPS PURSUIT</span>
+              <span className="tracking-normal text-amber-400">
+                {'★'.repeat(hud.wantedStars)}
+                <span className="text-zinc-700">{'★'.repeat(5 - hud.wantedStars)}</span>
+              </span>
+              <span className="text-rose-400">{hud.demerits} PTS</span>
+            </div>
+
+            {hud.infractions.length > 0 && (
+              <div className="mt-1.5 space-y-1 border-t border-white/10 pt-1.5">
+                {hud.infractions.map((inf) => (
+                  <div key={inf.id} className="flex items-center justify-between gap-3 text-[10px]">
+                    <span className="font-bold text-rose-400">{inf.code}</span>
+                    <span className="truncate text-zinc-200">{inf.label}</span>
+                    <span className="text-amber-300">+{inf.points}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1008,7 +1535,7 @@ export default function Home() {
       <div className="pointer-events-none absolute bottom-5 left-5 border border-white/15 bg-[#070b12]/90 p-1.5">
         <canvas ref={radarRef} width={132} height={132} className="block" />
         <div className="mt-1 flex justify-between px-0.5 text-[9px] tracking-[0.18em] text-zinc-500 uppercase">
-          <span>YYZ CORE</span>
+          <span>YYZ LIVE</span>
           <span>N↑</span>
         </div>
       </div>
@@ -1053,7 +1580,13 @@ export default function Home() {
       <div className="pointer-events-none absolute right-5 bottom-5 w-44 border border-white/15 bg-[#070b12]/90 px-4 py-3">
         <div className="flex items-baseline justify-between">
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-3xl font-bold tracking-tight text-white">{hud.speedKmh}</span>
+            <span
+              className={`text-3xl font-bold tracking-tight ${
+                isSpeeding ? 'text-rose-400' : 'text-white'
+              }`}
+            >
+              {hud.speedKmh}
+            </span>
             <span className="text-[10px] tracking-widest text-zinc-400">KM/H</span>
           </div>
           <span
@@ -1076,7 +1609,7 @@ export default function Home() {
               <div
                 key={idx}
                 className={`h-1.5 ${
-                  active ? (idx >= 9 ? 'bg-amber-400' : 'bg-zinc-100') : 'bg-white/10'
+                  active ? (isSpeeding ? 'bg-rose-500' : idx >= 9 ? 'bg-amber-400' : 'bg-zinc-100') : 'bg-white/10'
                 }`}
               />
             );
