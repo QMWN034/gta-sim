@@ -640,8 +640,7 @@ export default function Home() {
     domeRoof.scale.set(1, 0.44, 1);
     domeRoof.position.y = 34;
     domeGroup.add(domeBowl, domeRoof);
-    domeGroup.position.set(-155, -14, 55); domeGroup.scale.set(0.75, 0.45, 0.75);
-    scene.add(domeGroup);
+    domeGroup.visible = false;
 
     const fcpTower = new THREE.Mesh(
       new THREE.BoxGeometry(52, 298, 52),
@@ -792,9 +791,13 @@ export default function Home() {
         const intersectionMat = new THREE.MeshStandardMaterial({
           map: intersectionTex,
           emissiveMap: intersectionTex,
-          emissive: new THREE.Color(0x131924),
-          emissiveIntensity: 0.06,
-          roughness: 0.82,
+          emissive: new THREE.Color(0x0c1118),
+          emissiveIntensity: 0.08,
+          roughness: 0.9,
+        });
+        const goreMat = new THREE.MeshStandardMaterial({
+          color: 0x111722,
+          roughness: 0.95,
         });
         const pillarMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.8 });
         const runwayMat = new THREE.MeshStandardMaterial({
@@ -951,12 +954,18 @@ export default function Home() {
               }
             }
 
+            const segLen = Math.hypot(next[0] - prev[0], next[1] - prev[1]);
+            const nearAnyRoad = groundSamples.some(
+              (rs) => rs.name !== road.name && Math.hypot((rs.ax + rs.bx) * 0.5 - x, (rs.az + rs.bz) * 0.5 - z) < halfW + rs.halfW + 4
+            );
             if (
               !isElevated &&
               !isRunway &&
-              lanes >= 4 &&
-              i % 7 === 0 &&
-              !isNearIntersection(x, z, 19) &&
+              lanes >= 3 &&
+              segLen > 6 &&
+              !nearAnyRoad &&
+              i % 9 === 0 &&
+              !isNearIntersection(x, z, 28) &&
               scene.children.length < 8500
             ) {
               const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 7.2, 6), lampPoleMat);
@@ -1403,7 +1412,7 @@ export default function Home() {
 
         if (npc.t >= 1) {
           npc.t = 0;
-          npc.segIdx = (npc.segIdx + 1) % (npc.path.length - 1);
+          npc.segIdx = (npc.segIdx + 1) % Math.max(1, npc.path.length - 1);
         }
 
         const rx = -dirZ * npc.laneOffset;
