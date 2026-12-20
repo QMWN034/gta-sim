@@ -223,49 +223,46 @@ function createFacadeVariant(seed: number, style: 'glass' | 'stone' | 'brick'): 
 }
 
 function createRoadTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext("2d")!;
 
-  ctx.fillStyle = '#1f252e';
+  ctx.fillStyle = "#181d26";
   ctx.fillRect(0, 0, 512, 512);
 
   const rand = seededRand(404);
-  for (let i = 0; i < 5500; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.08)';
+  for (let i = 0; i < 4500; i++) {
+    ctx.fillStyle = rand() > 0.5 ? "rgba(255,255,255,0.025)" : "rgba(0,0,0,0.09)";
     ctx.fillRect(rand() * 512, rand() * 512, 2, 2);
   }
 
-  // Concrete sidewalks + crisp curb shadow
-  ctx.fillStyle = '#7b8799';
-  ctx.fillRect(0, 0, 34, 512);
-  ctx.fillRect(478, 0, 34, 512);
-  ctx.fillStyle = '#0d1117';
-  ctx.fillRect(34, 0, 4, 512);
-  ctx.fillRect(474, 0, 4, 512);
+  // Dark curb borders (eliminates bright grey slab bleed on road edges)
+  ctx.fillStyle = "#2b3340";
+  ctx.fillRect(0, 0, 22, 512);
+  ctx.fillRect(490, 0, 22, 512);
 
-  // White edge lines
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-  ctx.fillRect(46, 0, 3.5, 512);
-  ctx.fillRect(462.5, 0, 3.5, 512);
+  // Solid white outer lane lines
+  ctx.fillStyle = "rgba(241, 245, 249, 0.75)";
+  ctx.fillRect(28, 0, 4, 512);
+  ctx.fillRect(480, 0, 4, 512);
 
-  // Wide, realistic 4-lane dashed white dividers (each lane ~104px = ~3.6m wide in world space)
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.58)';
-  for (let y = 16; y < 512; y += 76) {
-    ctx.fillRect(150, y, 3.5, 36);
-    ctx.fillRect(358.5, y, 3.5, 36);
+  // Dashed white inner lane dividers
+  ctx.fillStyle = "rgba(241, 245, 249, 0.65)";
+  for (let y = 0; y < 512; y += 64) {
+    ctx.fillRect(140, y + 6, 4, 36);
+    ctx.fillRect(368, y + 6, 4, 36);
   }
 
-  // Ontario double yellow center line
-  ctx.fillStyle = '#f59e0b';
-  ctx.fillRect(251.5, 0, 3, 512);
-  ctx.fillRect(257.5, 0, 3, 512);
+  // Double solid amber/yellow centerline strictly in the middle
+  ctx.fillStyle = "#f59e0b";
+  ctx.fillRect(249, 0, 4, 512);
+  ctx.fillRect(259, 0, 4, 512);
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 14);
+  tex.repeat.set(1, 10);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
@@ -581,12 +578,11 @@ export default function Home() {
     lake.position.y = -2.0;
     scene.add(lake);
 
-    const groundTex = createGroundCityTexture();
     const land = new THREE.Mesh(
       new THREE.PlaneGeometry(6600, 4200).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.88 })
+      new THREE.MeshStandardMaterial({ color: "#121822", roughness: 0.96 })
     );
-    land.position.set(0, -0.25, -1715);
+    land.position.set(0, -0.45, -1715);
     scene.add(land);
 
     const seawall = new THREE.Mesh(
@@ -765,8 +761,8 @@ export default function Home() {
         const streetMat = new THREE.MeshStandardMaterial({
           map: roadTex,
           emissiveMap: roadTex,
-          emissive: new THREE.Color(0x1e2532),
-          emissiveIntensity: 0.4,
+          emissive: new THREE.Color(0x11161f),
+          emissiveIntensity: 0.25,
           roughness: 0.82,
           side: THREE.DoubleSide,
         });
