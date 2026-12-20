@@ -249,9 +249,9 @@ function createRoadTexture(): THREE.CanvasTexture {
 
   // Dashed white inner lane dividers
   ctx.fillStyle = "rgba(241, 245, 249, 0.65)";
-  for (let y = 0; y < 512; y += 64) {
-    ctx.fillRect(140, y + 6, 4, 36);
-    ctx.fillRect(368, y + 6, 4, 36);
+  for (let y = 0; y < 512; y += 96) {
+    ctx.fillRect(140, y + 10, 4, 48);
+    ctx.fillRect(368, y + 10, 4, 48);
   }
 
   // Double solid amber/yellow centerline strictly in the middle
@@ -300,6 +300,43 @@ function createIntersectionTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createHighwayDeckTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#161b24";
+  ctx.fillRect(0, 0, 512, 512);
+
+  const rand = seededRand(909);
+  for (let i = 0; i < 4000; i++) {
+    ctx.fillStyle = rand() > 0.5 ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.09)";
+    ctx.fillRect(rand() * 512, rand() * 512, 2, 2);
+  }
+
+  // Solid amber left shoulder (median) & solid white right shoulder
+  ctx.fillStyle = "rgba(245, 158, 11, 0.85)";
+  ctx.fillRect(18, 0, 6, 512);
+  ctx.fillStyle = "rgba(248, 250, 252, 0.82)";
+  ctx.fillRect(488, 0, 6, 512);
+
+  // Realistic Ontario 400-series / Gardiner dashed white lane dividers (3 lanes across)
+  ctx.fillStyle = "rgba(248, 250, 252, 0.78)";
+  for (let y = 0; y < 512; y += 128) {
+    ctx.fillRect(172, y + 14, 5, 68);
+    ctx.fillRect(335, y + 14, 5, 68);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 7);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function createHighwaySignTexture(text: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -319,7 +356,7 @@ function createHighwaySignTexture(text: string): THREE.CanvasTexture {
 
   ctx.fillStyle = '#fde68a';
   ctx.font = 'bold 22px monospace';
-  ctx.fillText('↓   GARDINER EXPY   ↓', 256, 102);
+  ctx.fillText(text.includes('EXIT') ? 'GARDINER EXPY WEST / EAST' : '↓   GARDINER EXPY   ↓', 256, 102);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -511,7 +548,7 @@ export default function Home() {
     let disposed = false;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2('#15263d', 0.000075);
+    scene.fog = new THREE.FogExp2('#0b1424', 0.000045);
 
     const skyGeo = new THREE.SphereGeometry(14000, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
@@ -580,7 +617,7 @@ export default function Home() {
 
     const land = new THREE.Mesh(
       new THREE.PlaneGeometry(6600, 4200).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: "#121822", roughness: 0.96 })
+      new THREE.MeshStandardMaterial({ color: 0x070c14, roughness: 0.98 })
     );
     land.position.set(0, -0.45, -1715);
     scene.add(land);
@@ -687,7 +724,14 @@ export default function Home() {
     const roadTex = createRoadTexture();
     const runwayTex = createRunwayTexture();
     const intersectionTex = createIntersectionTexture();
-    const highwaySignTex = createHighwaySignTexture('SPADINA / YONGE');
+    const highwayDeckTex = createHighwayDeckTexture();
+    const gardinerSigns = [
+      "EXIT 154 · SPADINA AVE",
+      "EXIT 155 · YORK / BAY / YONGE",
+      "EXIT 156 · JARVIS ST",
+      "QEW WEST · HAMILTON",
+    ].map((lbl) => new THREE.MeshBasicMaterial({ map: createHighwaySignTexture(lbl) }));
+    const highwaySignTex = createHighwaySignTexture('EXIT 155 · YORK / BAY / YONGE');
 
     const facadePool: THREE.MeshStandardMaterial[] = ['glass', 'stone', 'brick'].flatMap((style) =>
       [1, 2, 3, 4].map(
@@ -774,10 +818,10 @@ export default function Home() {
           roughness: 0.82,
         });
         const gardinerMat = new THREE.MeshStandardMaterial({
-          map: roadTex,
-          color: 0xdbeafe,
-          roughness: 0.68,
-          metalness: 0.15,
+          map: highwayDeckTex,
+          color: 0xffffff,
+          roughness: 0.72,
+          metalness: 0.1,
           side: THREE.DoubleSide,
         });
         const rampMat = new THREE.MeshStandardMaterial({
@@ -932,7 +976,7 @@ export default function Home() {
                 scene.add(col);
               }
 
-              if (i % 24 === 0 && scene.children.length < 8500) {
+              if (i % 56 === 0 && scene.children.length < 8500) {
                 const gantry = new THREE.Group();
                 const leftPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 7, 8), lampPoleMat);
                 leftPost.position.set(halfW + 0.6, 3.5, 0);
@@ -940,7 +984,7 @@ export default function Home() {
                 rightPost.position.set(-(halfW + 0.6), 3.5, 0);
                 const crossbar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 1.6, 0.3, 0.3), lampPoleMat);
                 crossbar.position.set(0, 6.8, 0);
-                const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.5, 2.4, 0.25), signMat);
+                const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.5, 0.25), gardinerSigns[(road.id + i) % gardinerSigns.length] || signMat);
                 signBoard.position.set(0, 6.4, 0);
                 gantry.add(leftPost, rightPost, crossbar, signBoard);
                 gantry.position.set(x, yVert, z);
