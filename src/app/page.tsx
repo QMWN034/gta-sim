@@ -674,10 +674,11 @@ export default function Home() {
 
         const streetMat = new THREE.MeshStandardMaterial({
           map: roadTex,
+          emissiveMap: roadTex,
+          emissive: new THREE.Color(0x222834),
+          emissiveIntensity: 0.45,
           roughness: 0.82,
           side: THREE.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
         });
         const crosswalkMat = new THREE.MeshStandardMaterial({
           map: crosswalkTex,
@@ -717,8 +718,8 @@ export default function Home() {
           const isRunway = road.type === 'runway' || road.type === 'taxiway';
           const isMotorway = road.type === 'motorway' || road.type === 'motorway_link' || road.type === 'trunk';
           const isElevated = !isRunway && road.elevation > 1;
-          const y = isElevated ? 11.5 : 0.35;
-          const halfW = road.width * (isMotorway ? 0.95 : isRunway ? 1.1 : 0.68);
+          const y = isElevated ? 11.5 : 0.56;
+          const halfW = Math.max(5.5, road.width * (isMotorway ? 1.0 : isRunway ? 1.1 : 0.85));
 
           if (!isRunway && pts.length >= 4 && (isElevated || road.type === 'primary' || road.type === 'secondary')) {
             drivablePaths.push({ pts, isElevated, name: road.name });
@@ -844,15 +845,15 @@ export default function Home() {
 
           const mat = isRunway ? runwayMat : isElevated ? gardinerMat : streetMat;
 
-          if (!isRunway && pts.length >= 2 && scene.children.length < 9500) {
+          if (!isRunway && pts.length >= 2) {
             const stripePts: THREE.Vector3[] = [];
             for (let k = 0; k < pts.length; k++) {
               stripePts.push(new THREE.Vector3(pts[k][0], y + 0.14, pts[k][1]));
             }
-            const stripeColor = isElevated ? 0xfbbf24 : 0xe2e8f0;
+            const stripeColor = 0xf59e0b;
             const stripeLine = new THREE.Line(
               new THREE.BufferGeometry().setFromPoints(stripePts),
-              new THREE.LineBasicMaterial({ color: stripeColor, transparent: true, opacity: isElevated ? 0.85 : 0.42 })
+              new THREE.LineBasicMaterial({ color: stripeColor, transparent: true, opacity: 0.85 })
             );
             scene.add(stripeLine);
           }
@@ -873,7 +874,7 @@ export default function Home() {
           if (node.count < 2 || signalNodes.length >= 65) continue;
 
           const cw = new THREE.Mesh(new THREE.PlaneGeometry(14, 6.5).rotateX(-Math.PI / 2), crosswalkMat);
-          cw.position.set(node.x, 0.58, node.z);
+          cw.position.set(node.x, 0.60, node.z);
           cw.rotation.y = node.angle;
           scene.add(cw);
 
