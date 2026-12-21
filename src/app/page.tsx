@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { clampToCorridors, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
+import type { ConstructionZone, PotholeSpot } from '@/sim/roadNetwork';
 import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { buildCityMeshes } from '@/scene/cityBuilder';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
@@ -221,6 +222,11 @@ export default function Home() {
     scene.add(playerHuman.root);
 
     let corridors: RoadCorridor[] = [];
+    let footVy = 0;
+    let potholes: PotholeSpot[] = [];
+    let constructionZones: ConstructionZone[] = [];
+    let playerVy = 0;
+    let potholeCooldown = 0;
     let facadeMats: THREE.MeshStandardMaterial[] = [];
     let assetPack: LoadedAssetPack | null = null;
     const peds: PedActor[] = [];
@@ -232,6 +238,8 @@ export default function Home() {
         if (disposed) return;
         const clean = sanitizeRoadNetwork(data.roads);
         corridors = clean.corridors;
+        potholes = clean.potholes ?? [];
+        constructionZones = clean.constructionZones ?? [];
         const safeBuildings = filterBuildingsClearOfHighways(data.buildings ?? [], clean.corridors);
 
         const city = buildCityMeshes({
@@ -241,6 +249,8 @@ export default function Home() {
           turnFillets: clean.turnFillets,
           intersections: clean.intersections,
           boundaryLocks: clean.boundaryLocks,
+          potholes,
+          constructionZones,
           buildings: safeBuildings,
         });
         facadeMats = city.facadeMats;
@@ -607,12 +617,26 @@ export default function Home() {
         footX += Math.sin(footYaw) * walkVel * dt;
         footZ += Math.cos(footYaw) * walkVel * dt;
 
+        let targetGroundY = 0.6;
         if (corridors.length > 0) {
           const snapped = clampToCorridors(footX, footZ, footY, corridors);
-          if (snapped) {
-            footY += (snapped.y - footY) * Math.min(1, dt * 14);
+          if (snapped && !snapped.clamped) {
+            targetGroundY = snapped.y;
             streetName = snapped.seg.name || 'Downtown Toronto';
+          } else {
+            streetName = 'Downtown Toronto';
           }
+        }
+        if (footY > targetGroundY + 0.18) {
+          footVy -= 26 * dt;
+          footY = Math.max(targetGroundY, footY + footVy * dt);
+          if (footY <= targetGroundY + 0.02) {
+            footY = targetGroundY;
+            footVy = 0;
+          }
+        } else {
+          footVy = 0;
+          footY += (targetGroundY - footY) * Math.min(1, dt * 16);
         }
 
         playerHuman.root.position.set(footX, footY, footZ);

@@ -1,104 +1,84 @@
 import * as THREE from 'three';
 import type { BakedBuilding, BakedRoad, RoadCorridor } from '@/sim/mapLoader';
-import type { BoundaryLock, TurnFillet, WallSegment } from '@/sim/roadNetwork';
+import type {
+  BoundaryLock,
+  ConstructionZone,
+  PotholeSpot,
+  TurnFillet,
+  WallSegment,
+} from '@/sim/roadNetwork';
 
-const roadTexCache = new Map<string, THREE.CanvasTexture>();
+function makeRoadTexture(isHighway: boolean, lanes: number, oneway: boolean) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
 
-function makeRoadTexture(isHighway: boolean, lanes: number, oneway?: boolean): THREE.CanvasTexture {
-  const safeLanes = Math.max(1, Math.min(6, Math.round(lanes || (isHighway ? 3 : 4))));
-  const key = `${isHighway ? 'H' : 'S'}:${safeLanes}:${oneway ? 1 : 0}`;
-  const cached = roadTexCache.get(key);
-  if (cached) return cached;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = isHighway ? '#232933' : '#1e242d';
+  ctx.fillStyle = isHighway ? '#232933' : '#1b2028';
   ctx.fillRect(0, 0, 256, 512);
 
-  // Edge markings
-  ctx.fillStyle = isHighway ? '#d4a017' : '#64748b';
-  ctx.fillRect(7, 0, 4, 512);
-  ctx.fillRect(245, 0, 4, 512);
-
-  if (!isHighway && !oneway && safeLanes >= 2) {
-    ctx.fillStyle = '#d99b26';
-    ctx.fillRect(124, 0, 2, 512);
-    ctx.fillRect(130, 0, 2, 512);
+  // Subtle asphalt grain + tire wear tracks
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let i = 0; i < 420; i++) {
+    ctx.fillRect((i * 73) % 256, (i * 137) % 512, 2, 2);
   }
 
-  ctx.fillStyle = '#cbd5e1';
-  for (let i = 1; i < safeLanes; i++) {
-    const x = Math.round((256 / safeLanes) * i);
-    if (!isHighway && !oneway && Math.abs(x - 128) < 12) continue;
+  // Edge shoulder lines
+  ctx.fillStyle = isHighway ? '#f59e0b' : '#cbd5e1';
+  ctx.fillRect(8, 0, 4, 512);
+  ctx.fillRect(244, 0, 4, 512);
+
+  if (!oneway) {
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(124, 0, 3, 512);
+    ctx.fillRect(130, 0, 3, 512);
+  }
+
+  const divCount = Math.max(1, lanes - 1);
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  for (let d = 1; d <= divCount; d++) {
+    const x = Math.round((256 * d) / (divCount + 1));
+    if (!oneway && Math.abs(x - 128) < 12) continue;
     for (let y = 0; y < 512; y += 64) {
-      ctx.fillRect(x - 2, y + 14, 3, 28);
+      ctx.fillRect(x - 2, y + 12, 4, 30);
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 1);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  roadTexCache.set(key, tex);
   return tex;
 }
 
-function makeFacadeTexture(baseHex: string, windowHex: string, mullionHex: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+function makeFacadeTexture(baseHex: string, winHex: string, mullionHex: string) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = mullionHex;
+  ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
   const cols = 8;
-  const rows = 16;
-  const cellW = 256 / cols;
-  const cellH = 256 / rows;
+  const rows = 8;
+  const cw = 256 / cols;
+  const ch = 256 / rows;
 
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const hash = (r * 31 + c * 17) % 19;
-      const isLit = hash >= 15;
-      ctx.fillStyle = isLit ? windowHex : baseHex;
-      ctx.fillRect(c * cellW + 4, r * cellH + 3, cellW - 8, cellH - 6);
+    ctx.fillStyle = mullionHex;
+    ctx.fillRect(0, r * ch, 256, 4);
+    for (let col = 0; col < cols; col++) {
+      const hash = (r * 31 + col * 17) % 11;
+      ctx.fillStyle = hash < 3 ? winHex : hash < 7 ? '#1e293b' : '#0f172a';
+      ctx.fillRect(col * cw + 4, r * ch + 6, cw - 8, ch - 10);
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(0.045, 0.045);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeHighwaySignTexture(label: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#0f5132';
-  ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, 496, 112);
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 42px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, 256, 66);
-
-  const tex = new THREE.CanvasTexture(canvas);
+  tex.repeat.set(0.06, 0.06);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -110,59 +90,70 @@ export function buildCityMeshes(params: {
   turnFillets: TurnFillet[];
   intersections: Array<{ x: number; z: number; y: number }>;
   boundaryLocks?: BoundaryLock[];
+  potholes?: PotholeSpot[];
+  constructionZones?: ConstructionZone[];
   buildings: BakedBuilding[];
 }) {
   const group = new THREE.Group();
-
-  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#6b7280', roughness: 0.92, metalness: 0.05 });
-  const pillarMat = new THREE.MeshStandardMaterial({ color: '#525866', roughness: 0.92, metalness: 0.08 });
-  const grassMat = new THREE.MeshStandardMaterial({ color: '#2f5d42', roughness: 0.95 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
-
   const roadMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  const getRoadMat = (isHighway: boolean, lanes: number, oneway?: boolean) => {
-    const safeLanes = Math.max(1, Math.min(6, Math.round(lanes || (isHighway ? 3 : 4))));
-    const key = `${isHighway ? 'H' : 'S'}:${safeLanes}:${oneway ? 1 : 0}`;
-    const existing = roadMatCache.get(key);
-    if (existing) return existing;
-    const mat = new THREE.MeshStandardMaterial({
-      map: makeRoadTexture(isHighway, safeLanes, oneway),
-      roughness: isHighway ? 0.85 : 0.9,
-      metalness: isHighway ? 0.08 : 0.05,
-      side: THREE.FrontSide,
-      polygonOffset: true,
-      polygonOffsetFactor: isHighway ? -2 : -1,
-    });
-    roadMatCache.set(key, mat);
-    return mat;
+
+  const getRoadMat = (isHighway: boolean, lanes: number, oneway: boolean) => {
+    const key = `${isHighway ? 1 : 0}:${lanes}:${oneway ? 1 : 0}`;
+    let m = roadMatCache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({
+        map: makeRoadTexture(isHighway, lanes, oneway),
+        roughness: 0.86,
+        metalness: 0.06,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      roadMatCache.set(key, m);
+    }
+    return m;
   };
 
-  const signLabels = ['GARDINER EXPWY E', 'LAKE SHORE BLVD', 'SPADINA / YORK', 'GARDINER EXPWY W'];
-  const signMats = signLabels.map(
-    (lbl) => new THREE.MeshBasicMaterial({ map: makeHighwaySignTexture(lbl), side: THREE.DoubleSide })
+  // Urban concrete/sidewalk base plane instead of empty grass
+  const sidewalkBase = new THREE.Mesh(
+    new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: '#333a44', roughness: 0.92 })
   );
+  sidewalkBase.position.set(0, 0.35, 0);
+  group.add(sidewalkBase);
 
-  let signCount = 0;
+  // Harbourfront & Roundhouse Park green turf patches
+  const parkMat = new THREE.MeshStandardMaterial({ color: '#1e4632', roughness: 0.92 });
+  for (const [px, pz, pw, pd] of [
+    [-160, 132, 95, 48],
+    [140, 175, 120, 32],
+    [-310, 45, 85, 70],
+  ]) {
+    const park = new THREE.Mesh(new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2), parkMat);
+    park.position.set(px, 0.42, pz);
+    group.add(park);
+  }
 
+  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.82 });
+  const pierMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
+  const signGantryMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.65, roughness: 0.35 });
+  const greenSignMat = new THREE.MeshBasicMaterial({ color: '#065f46' });
+
+  // 1. Road & Gardiner ribbons + concrete under-decks & piers
   for (const r of params.roads) {
     const pts = r.points;
     if (!pts || pts.length < 2) continue;
-
     const rType = r.type ?? '';
     const rElev = r.elevation ?? 0;
     const isRamp = rType.endsWith('_link');
     const isHighway = rElev > 2 || isRamp;
-    const lanes = r.lanes || (isHighway ? 3 : 4);
-    const halfW = isHighway ? (isRamp ? 5.8 : 10.5) : Math.max(4.5, (r.width || lanes * 3.4) * 0.54);
-
-    const segCorridors = params.corridors.filter(
-      (c) => c.isRamp === isRamp && Math.hypot(c.ax - pts[0][0], c.az - pts[0][1]) < 160
-    );
+    const lanes = Math.max(2, r.lanes || 2);
+    const halfW = (r.width || lanes * 3.8) * 0.5;
 
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
-    let vCoord = 0;
+    let distAccum = 0;
 
     for (let i = 0; i < pts.length; i++) {
       const [x, z] = pts[i];
@@ -174,57 +165,48 @@ export function buildCityMeshes(params: {
       const nx = (-dz / len) * halfW;
       const nz = (dx / len) * halfW;
 
-      if (i > 0) vCoord += Math.hypot(x - prev[0], z - prev[1]) / 28;
+      if (i > 0) distAccum += Math.hypot(x - prev[0], z - prev[1]);
+      const tRamp = i / Math.max(1, pts.length - 1);
+      const smoothRamp = tRamp * tRamp * (3 - 2 * tRamp);
+      const y = isRamp ? 9.5 + smoothRamp * (0.6 - 9.5) : isHighway ? rElev : 0.6;
 
-      let y = r.elevation;
-      if (isRamp && segCorridors.length > 0) {
-        let best = segCorridors[0];
-        let bestD = Infinity;
-        for (const c of segCorridors) {
-          const d = Math.hypot(x - c.ax, z - c.az);
-          if (d < bestD) {
-            bestD = d;
-            best = c;
-          }
-        }
-        y = best.yStart;
-      }
-
-      const ry = y ?? 0.12;
-      positions.push(x - nx, ry, z - nz, x + nx, ry, z + nz);
-      uvs.push(0, vCoord, 1, vCoord);
+      positions.push(x - nx, y, z - nz, x + nx, y, z + nz);
+      uvs.push(0, distAccum * 0.05, 1, distAccum * 0.05);
 
       if (i < pts.length - 1) {
-        const b = i * 2;
-        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        const base = i * 2;
+        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
 
-        // 3D concrete under-slab + piers under elevated Gardiner segments
-        if (isHighway && (y ?? 0) > 2.5 && i % 2 === 0) {
-          const mx = (x + next[0]) * 0.5;
-          const mz = (z + next[1]) * 0.5;
-          const segLen = Math.max(4, Math.hypot(next[0] - x, next[1] - z));
-          const slabH = isRamp ? 0.75 : 1.35;
-          const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * (isRamp ? 1.18 : 2.02), slabH, segLen + 0.6), concreteDeckMat);
-          slab.position.set(mx, (y ?? 0) - slabH * 0.5 - 0.06, mz);
-          slab.rotation.y = Math.atan2(next[0] - x, next[1] - z);
+        const [bx, bz] = pts[i + 1];
+        const segLen = Math.hypot(bx - x, bz - z);
+        if (isHighway && y > 1.8 && segLen > 1) {
+          const mx = (x + bx) * 0.5;
+          const mz = (z + bz) * 0.5;
+          const slabH = isRamp ? 0.8 : 1.35;
+          const slab = new THREE.Mesh(
+            new THREE.BoxGeometry(halfW * (isRamp ? 1.85 : 2.02), slabH, segLen + 0.8),
+            concreteDeckMat
+          );
+          slab.position.set(mx, y - slabH * 0.5 - 0.05, mz);
+          slab.rotation.y = Math.atan2(bx - x, bz - z);
           group.add(slab);
 
-          if (!isRamp && i % 6 === 0 && (y ?? 0) > 6.5 && segLen > 6) {
-            const pierH = Math.max(2, (y ?? 0) - 1.35);
-            const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, pierH, 8), pillarMat);
+          if (!isRamp && i % 4 === 0 && y > 6.5) {
+            const pierH = Math.max(2, y - 1.35);
+            const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, pierH, 2.2), pierMat);
             pier.position.set(mx, pierH * 0.5, mz);
+            pier.rotation.y = slab.rotation.y;
             group.add(pier);
           }
 
-          if (!isRamp && signCount < 16 && i % 10 === 0) {
-            const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.35, 0.35), pillarMat);
-            gantry.position.set(mx, (y ?? 0) + 6.2, mz);
-            gantry.rotation.y = Math.atan2(next[0] - x, next[1] - z);
-            const board = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 2.1), signMats[signCount % signMats.length]);
-            board.position.set(mx, (y ?? 0) + 6.2, mz);
-            board.rotation.y = Math.atan2(next[0] - x, next[1] - z);
+          if (!isRamp && i % 14 === 7) {
+            const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.45, 0.45), signGantryMat);
+            gantry.position.set(mx, y + 6.2, mz);
+            gantry.rotation.y = slab.rotation.y;
+            const board = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.9, 0.18), greenSignMat);
+            board.position.set(mx, y + 6.2, mz);
+            board.rotation.y = slab.rotation.y;
             group.add(gantry, board);
-            signCount++;
           }
         }
       }
@@ -235,85 +217,144 @@ export function buildCityMeshes(params: {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(geo, getRoadMat(isHighway, lanes, r.oneway)));
+    group.add(new THREE.Mesh(geo, getRoadMat(isHighway, lanes, Boolean(r.oneway))));
   }
 
-  // Intersection pads
-  for (const n of params.intersections) {
-    const padMat = new THREE.MeshStandardMaterial({ color: "#1c2129", roughness: 0.92, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2 });
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), padMat);
-    pad.position.set(n.x, n.y + 0.06, n.z);
-    group.add(pad);
-  }
-
-  // Floating lock indicators at dead-end boundaries
-  const lockRingMat = new THREE.MeshStandardMaterial({
-    color: '#ef4444',
-    emissive: new THREE.Color('#dc2626'),
-    emissiveIntensity: 0.7,
-    roughness: 0.35,
-  });
-  const lockBodyMat = new THREE.MeshStandardMaterial({
-    color: '#f59e0b',
-    emissive: new THREE.Color('#d97706'),
-    emissiveIntensity: 0.5,
-    metalness: 0.6,
-    roughness: 0.3,
-  });
-  for (const lock of params.boundaryLocks ?? []) {
-    const lockGroup = new THREE.Group();
-    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.22, 10, 20, Math.PI), lockRingMat);
-    shackle.position.y = 0.7;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.9, 0.8), lockBodyMat);
-    body.position.y = -0.15;
-    lockGroup.add(shackle, body);
-    lockGroup.position.set(lock.x, lock.y + 3.4, lock.z);
-    lockGroup.rotation.y = lock.angle;
-    group.add(lockGroup);
-  }
-
-  // Barrier walls
-  const wallMat = new THREE.MeshStandardMaterial({ color: '#7c8796', roughness: 0.8 });
+  // 2. Concrete barrier walls along Gardiner & ramps
+  const wallMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78 });
   for (const w of params.walls) {
-    const len = Math.hypot(w.bx - w.ax, w.bz - w.az);
-    if (len < 2) continue;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.25, len), wallMat);
-    mesh.position.set((w.ax + w.bx) * 0.5, w.y + 0.585, (w.az + w.bz) * 0.5);
-    mesh.rotation.y = Math.atan2(w.bx - w.ax, w.bz - w.az);
+    const dx = w.bx - w.ax;
+    const dz = w.bz - w.az;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.8) continue;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, len + 0.25), wallMat);
+    mesh.position.set((w.ax + w.bx) * 0.5, w.y + 0.62, (w.az + w.bz) * 0.5);
+    mesh.rotation.y = Math.atan2(dx, dz);
     group.add(mesh);
   }
 
-  // Curved turn fillet curbs
-  for (const f of params.turnFillets) {
-    const curb = new THREE.Mesh(new THREE.CylinderGeometry(f.radius * 0.45, f.radius * 0.5, 0.25, 16), sidewalkMat);
-    curb.position.set(f.x, 0.35, f.z);
-    group.add(curb);
-  }
+  // 3. Intersections with crosswalks, corner traffic signals, streetlamps & street trees
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.7, roughness: 0.35 });
+  const redBulb = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+  const greenBulb = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+  const padMat = new THREE.MeshStandardMaterial({
+    color: '#1b2028',
+    roughness: 0.92,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const stripeMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.95 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#2d6a4f', roughness: 0.85 });
 
-  // Corner-only traffic signals
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.5, roughness: 0.5 });
-  const redMat = new THREE.MeshBasicMaterial({ color: '#dc2626' });
-  const greenMat = new THREE.MeshBasicMaterial({ color: '#16a34a' });
-  for (let i = 0; i < params.intersections.length; i++) {
-    const n = params.intersections[i];
-    for (const [ox, oz] of [
-      [11.5, 11.5],
-      [-11.5, -11.5],
-    ]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 6), poleMat);
-      pole.position.set(n.x + ox, n.y + 2.9, n.z + oz);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.32), i % 2 === 0 ? greenMat : redMat);
-      lamp.position.set(n.x + ox, n.y + 5.4, n.z + oz);
-      group.add(pole, lamp);
+  params.intersections.forEach((node, idx) => {
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), padMat);
+    pad.position.set(node.x, 0.585, node.z);
+    group.add(pad);
+
+    // Crosswalk bars
+    for (let s = -6; s <= 6; s += 3) {
+      const barN = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.8).rotateX(-Math.PI / 2), stripeMat);
+      barN.position.set(node.x + s, 0.605, node.z - 8.5);
+      const barE = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.4).rotateX(-Math.PI / 2), stripeMat);
+      barE.position.set(node.x + 8.5, 0.605, node.z + s);
+      group.add(barN, barE);
     }
+
+    const nsGreen = idx % 2 === 0;
+    for (const [ox, oz, isNs] of [
+      [-9.5, -9.5, true],
+      [9.5, 9.5, true],
+      [9.5, -9.5, false],
+      [-9.5, 9.5, false],
+    ] as const) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 5.4, 6), poleMat);
+      pole.position.set(node.x + ox, 3.2, node.z + oz);
+      const lit = (isNs ? nsGreen : !nsGreen) ? greenBulb : redBulb;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 0.42), lit);
+      head.position.set(node.x + ox, 5.4, node.z + oz);
+      group.add(pole, head);
+    }
+
+    // Street tree on corner sidewalk
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.6, 6), trunkMat);
+    trunk.position.set(node.x - 13.5, 1.7, node.z + 13.5);
+    const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(1.85, 0), leafMat);
+    canopy.position.set(node.x - 13.5, 3.9, node.z + 13.5);
+    group.add(trunk, canopy);
+  });
+
+  // 4. Potholes across downtown streets
+  const potholeRimMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.95 });
+  const potholePitMat = new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 1.0 });
+  for (const ph of params.potholes ?? []) {
+    const rim = new THREE.Mesh(
+      new THREE.RingGeometry(ph.radius * 0.65, ph.radius, 12).rotateX(-Math.PI / 2),
+      potholeRimMat
+    );
+    rim.position.set(ph.x, ph.y + 0.008, ph.z);
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(ph.radius * 0.68, 12).rotateX(-Math.PI / 2), potholePitMat);
+    pit.position.set(ph.x, ph.y + 0.012, ph.z);
+    group.add(rim, pit);
   }
 
-  // Facade-textured buildings
+  // 5. Toronto construction equipment: orange barrels, Jersey barriers, excavators & tower cranes
+  const barrelMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.45 });
+  const whiteBandMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+  const heavyYellowMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.4, metalness: 0.35 });
+  const steelPlateMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.8, roughness: 0.4 });
+
+  for (const cz of params.constructionZones ?? []) {
+    const zone = new THREE.Group();
+    zone.position.set(cz.x, cz.y, cz.z);
+    zone.rotation.y = cz.angle;
+
+    // Steel trench plate on road
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 4.8), steelPlateMat);
+    plate.position.set(0, 0.04, 0);
+    zone.add(plate);
+
+    // Line of orange/white construction pylons/barrels
+    const count = Math.max(4, Math.floor(cz.length / 3.2));
+    for (let k = 0; k < count; k++) {
+      const zOff = -cz.length * 0.5 + k * 3.2;
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.05, 10), barrelMat);
+      barrel.position.set(-1.6, 0.52, zOff);
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.315, 0.26, 10), whiteBandMat);
+      stripe.position.set(-1.6, 0.62, zOff);
+      zone.add(barrel, stripe);
+    }
+
+    // Yellow excavator
+    if (cz.hasExcavator) {
+      const tracks = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.65, 3.2), poleMat);
+      tracks.position.set(0.4, 0.35, -2.2);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.55, 2.4), heavyYellowMat);
+      cab.position.set(0.4, 1.4, -2.2);
+      const boom = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 3.8), heavyYellowMat);
+      boom.position.set(0.4, 2.5, 0.2);
+      boom.rotation.x = -0.45;
+      zone.add(tracks, cab, boom);
+    }
+
+    // Tall yellow Toronto condo tower crane
+    if (cz.hasCrane) {
+      const mast = new THREE.Mesh(new THREE.BoxGeometry(1.6, 54, 1.6), heavyYellowMat);
+      mast.position.set(3.8, 27, 2.5);
+      const jib = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 34), heavyYellowMat);
+      jib.position.set(3.8, 54.5, 11);
+      zone.add(mast, jib);
+    }
+
+    group.add(zone);
+  }
+
+  // 6. Facade-textured Toronto buildings with rooftop mechanical penthouses
   const facadeDefs = [
     { base: '#273849', win: '#93c5fd', mullion: '#111827' },
-    { base: '#4a433d', win: '#fde68a', mullion: '#1f2937' },
-    { base: '#334155', win: '#bae6fd', mullion: '#0f172a' },
-    { base: '#3f3f46', win: '#fcd34d', mullion: '#18181b' },
+    { base: '#57493f', win: '#fde68a', mullion: '#1f2937' },
+    { base: '#2b3d4f', win: '#bae6fd', mullion: '#0f172a' },
+    { base: '#44403c', win: '#fcd34d', mullion: '#18181b' },
   ];
 
   const facadeMats = facadeDefs.map((d) => {
@@ -323,27 +364,12 @@ export function buildCityMeshes(params: {
       emissive: new THREE.Color('#fef3c7'),
       emissiveMap: tex,
       emissiveIntensity: 0.06,
-      roughness: 0.585,
-      metalness: 0.35,
+      roughness: 0.58,
+      metalness: 0.38,
     });
   });
 
   const roofMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85 });
-
-  // Ground grass skirt under the downtown footprint
-  const parkSkirt = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), grassMat);
-  parkSkirt.position.set(0, 0.05, 0);
-  group.add(parkSkirt);
-
-  // Subtle Toronto CN Tower silhouette landmark
-  const spireMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.7, roughness: 0.3 });
-  const cnBase = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 9.5, 190, 12), spireMat);
-  cnBase.position.set(-140, 95, 160);
-  const cnPod = new THREE.Mesh(new THREE.CylinderGeometry(13, 8, 22, 16), spireMat);
-  cnPod.position.set(-140, 192, 160);
-  const cnNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 2.2, 75, 8), spireMat);
-  cnNeedle.position.set(-140, 238, 160);
-  group.add(cnBase, cnPod, cnNeedle);
 
   params.buildings.forEach((bldg, idx) => {
     const fp = bldg.footprint || (bldg as { pts?: [number, number][] }).pts;
@@ -354,7 +380,7 @@ export function buildCityMeshes(params: {
         if (i === 0) shape.moveTo(x, -z);
         else shape.lineTo(x, -z);
       });
-      const h = Math.min(220, Math.max(14, bldg.height || 28));
+      const h = Math.min(210, Math.max(14, bldg.height || 28));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       const mat = facadeMats[idx % facadeMats.length];

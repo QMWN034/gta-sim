@@ -21,150 +21,238 @@ export interface BoundaryLock {
   angle: number;
 }
 
+export interface PotholeSpot {
+  x: number;
+  z: number;
+  y: number;
+  radius: number;
+}
+
+export interface ConstructionZone {
+  x: number;
+  z: number;
+  y: number;
+  angle: number;
+  length: number;
+  hasCrane: boolean;
+  hasExcavator: boolean;
+}
+
 export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
   const roads: BakedRoad[] = [];
   const corridors: RoadCorridor[] = [];
-  const walls: WallSegment[] = [];
+  const groundCorridors: RoadCorridor[] = [];
 
   for (const r of rawRoads) {
-    if (!r.points || r.points.length < 2) continue;
     const rType = r.type ?? '';
     const rElev = r.elevation ?? 0;
-    if (['footway', 'cycleway', 'path', 'steps', 'runway', 'taxiway'].includes(rType)) continue;
-    // Skip raw OSM link spaghetti; we build clean, driveable Gardiner ramps below
-    if (rType.endsWith('_link')) continue;
+    if (!r.points || r.points.length < 2) continue;
+    if (['footway', 'cycleway', 'path', 'steps', 'service', 'track'].includes(rType)) continue;
+    if (rElev > 2 || rType.endsWith('_link')) continue;
 
-    const isElevated = rElev > 2;
-    const lanes = isElevated ? 3 : rType === 'primary' || rType === 'secondary' ? 4 : 2;
-    const halfW = isElevated ? 7.2 : lanes >= 4 ? 7.0 : 5.2;
-
-    roads.push({
+    const lanes = Math.max(2, Math.min(6, r.lanes || (rType === 'primary' ? 4 : 2)));
+    const halfW = Math.max(4.4, lanes * 1.95);
+    const cleanRoad: BakedRoad = {
       ...r,
       type: rType || 'secondary',
       lanes,
-      elevation: isElevated ? 9.5 : 0.6,
-    });
+      elevation: 0.6,
+      width: halfW * 2,
+    };
+    roads.push(cleanRoad);
 
     for (let i = 0; i < r.points.length - 1; i++) {
       const [ax, az] = r.points[i];
       const [bx, bz] = r.points[i + 1];
-      const yVal = isElevated ? 9.5 : 0.6;
+      if (Math.hypot(bx - ax, bz - az) < 0.5) continue;
+      const seg: RoadCorridor = {
+        ax,
+        az,
+        bx,
+        bz,
+        yStart: 0.6,
+        yEnd: 0.6,
+        halfW,
+        name: r.name || 'Downtown Toronto',
+        type: cleanRoad.type!,
+        lanes,
+        oneway: Boolean(r.oneway),
+        isElevated: false,
+        isRamp: false,
+      };
+      corridors.push(seg);
+      groundCorridors.push(seg);
+    }
+  }
+
+  // Continuous elevated Gardiner Expressway (Westbound & Eastbound decks at y = 9.5m)
+  const deckY = 9.5;
+  const xMin = -540;
+  const xMax = 540;
+  const deckSteps = 44;
+  const wbPts: [number, number][] = [];
+  const ebPts: [number, number][] = [];
+
+  for (let i = 0; i <= deckSteps; i++) {
+    const t = i / deckSteps;
+    const x = xMin + (xMax - xMin) * t;
+    const centerZ = 142 + Math.sin(t * Math.PI * 1.35 - 0.4) * 18;
+    wbPts.push([x, centerZ - 6.8]);
+    ebPts.push([x, centerZ + 6.8]);
+  }
+
+  const gardinerDecks: BakedRoad[] = [
+    {
+      id: 900001,
+      name: 'Gardiner Expressway W',
+      type: 'motorway',
+      lanes: 3,
+      oneway: true,
+      width: 12.2,
+      elevation: deckY,
+      points: wbPts,
+    },
+    {
+      id: 900002,
+      name: 'Gardiner Expressway E',
+      type: 'motorway',
+      lanes: 3,
+      oneway: true,
+      width: 12.2,
+      elevation: deckY,
+      points: ebPts,
+    },
+  ];
+
+  const rampMergeZones: Array<{ x: number; z: number }> = [];
+  const walls: WallSegment[] = [];
+
+  for (const deck of gardinerDecks) {
+    roads.push(deck);
+    for (let i = 0; i < deck.points.length - 1; i++) {
+      const [ax, az] = deck.points[i];
+      const [bx, bz] = deck.points[i + 1];
       corridors.push({
         ax,
         az,
         bx,
         bz,
-        yStart: yVal,
-        yEnd: yVal,
-        halfW,
-        name: isElevated ? 'Gardiner Expressway' : r.name || 'Downtown Toronto',
-        type: rType || 'secondary',
-        lanes,
-        oneway: Boolean(r.oneway),
-        isElevated,
+        yStart: deckY,
+        yEnd: deckY,
+        halfW: 6.1,
+        name: deck.name || 'Gardiner Expressway',
+        type: 'motorway',
+        lanes: 3,
+        oneway: true,
+        isElevated: true,
         isRamp: false,
       });
+    }
+  }
 
-      if (isElevated) {
-        const dx = bx - ax;
-        const dz = bz - az;
-        const len = Math.hypot(dx, dz) || 1;
-        const px = -dz / len;
-        const pz = dx / len;
-        for (const side of [-1, 1] as const) {
-          const off = side * (halfW - 0.35);
-          walls.push({
-            ax: ax + px * off,
-            az: az + pz * off,
-            bx: bx + px * off,
-            bz: bz + pz * off,
-            y: yVal,
-          });
-        }
+  // 6 long, clearly visible on/off ramps connecting Gardiner (y=9.5) to Lake Shore / York / Spadina / Jarvis (y=0.6)
+  const rampSpecs = [
+    { deck: wbPts, startIdx: 8, dir: 1, zOffset: -24, label: 'Spadina Off-Ramp' },
+    { deck: ebPts, startIdx: 12, dir: -1, zOffset: 24, label: 'Spadina On-Ramp' },
+    { deck: wbPts, startIdx: 21, dir: 1, zOffset: -24, label: 'York / Bay Off-Ramp' },
+    { deck: ebPts, startIdx: 25, dir: -1, zOffset: 24, label: 'Yonge / Bay On-Ramp' },
+    { deck: wbPts, startIdx: 33, dir: 1, zOffset: -24, label: 'Jarvis Off-Ramp' },
+    { deck: ebPts, startIdx: 37, dir: -1, zOffset: 24, label: 'Jarvis On-Ramp' },
+  ];
+
+  let rampId = 910000;
+  for (const spec of rampSpecs) {
+    const basePt = spec.deck[spec.startIdx];
+    if (!basePt) continue;
+    rampMergeZones.push({ x: basePt[0], z: basePt[1] });
+
+    const steps = 16;
+    const rampSpanX = 118 * spec.dir;
+    const rampPts: [number, number][] = [];
+
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const smooth = t * t * (3 - 2 * t);
+      const rx = basePt[0] + rampSpanX * t;
+      const rz = basePt[1] + spec.zOffset * smooth;
+      rampPts.push([rx, rz]);
+    }
+
+    roads.push({
+      id: ++rampId,
+      name: spec.label,
+      type: 'motorway_link',
+      lanes: 2,
+      oneway: true,
+      width: 10.4,
+      elevation: 5.0,
+      points: rampPts,
+    });
+
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps;
+      const t1 = (s + 1) / steps;
+      const smooth0 = t0 * t0 * (3 - 2 * t0);
+      const smooth1 = t1 * t1 * (3 - 2 * t1);
+      const y0 = deckY + smooth0 * (0.6 - deckY);
+      const y1 = deckY + smooth1 * (0.6 - deckY);
+
+      corridors.push({
+        ax: rampPts[s][0],
+        az: rampPts[s][1],
+        bx: rampPts[s + 1][0],
+        bz: rampPts[s + 1][1],
+        yStart: y0,
+        yEnd: y1,
+        halfW: 5.2,
+        name: spec.label,
+        type: 'motorway_link',
+        lanes: 2,
+        oneway: true,
+        isElevated: false,
+        isRamp: true,
+      });
+
+      // Concrete side walls on elevated ramp sections
+      const dx = rampPts[s + 1][0] - rampPts[s][0];
+      const dz = rampPts[s + 1][1] - rampPts[s][1];
+      const len = Math.hypot(dx, dz) || 1;
+      const px = -dz / len;
+      const pz = dx / len;
+      for (const side of [-1, 1] as const) {
+        const off = side * 5.0;
+        walls.push({
+          ax: rampPts[s][0] + px * off,
+          az: rampPts[s][1] + pz * off,
+          bx: rampPts[s + 1][0] + px * off,
+          bz: rampPts[s + 1][1] + pz * off,
+          y: (y0 + y1) * 0.5,
+        });
       }
     }
   }
 
-  // Build 2 driveable Gardiner on/off ramps connecting surface streets (y=0.6) to the elevated deck (y=9.5)
-  const elevCorridors = corridors.filter((c) => c.isElevated);
-  const groundCorridors = corridors.filter((c) => !c.isElevated);
-  let rampId = 950000;
-
-  for (const targetX of [-160, 175]) {
-    let bestElev: RoadCorridor | null = null;
-    let bestGround: RoadCorridor | null = null;
-    let bestEDist = Infinity;
-    let bestGDist = Infinity;
-
-    for (const ec of elevCorridors) {
-      const mx = (ec.ax + ec.bx) * 0.5;
-      const d = Math.abs(mx - targetX);
-      if (d < bestEDist) {
-        bestEDist = d;
-        bestElev = ec;
-      }
-    }
-
-    if (bestElev) {
-      const ex = (bestElev.ax + bestElev.bx) * 0.5;
-      const ez = (bestElev.az + bestElev.bz) * 0.5;
-      for (const gc of groundCorridors) {
-        const gx = (gc.ax + gc.bx) * 0.5;
-        const gz = (gc.az + gc.bz) * 0.5;
-        const d = Math.hypot(gx - ex, gz - ez);
-        if (d > 48 && d < 120 && d < bestGDist) {
-          bestGDist = d;
-          bestGround = gc;
-        }
-      }
-    }
-
-    if (bestElev && bestGround) {
-      const startX = (bestGround.ax + bestGround.bx) * 0.5;
-      const startZ = (bestGround.az + bestGround.bz) * 0.5;
-      const endX = (bestElev.ax + bestElev.bx) * 0.5;
-      const endZ = (bestElev.az + bestElev.bz) * 0.5;
-
-      const steps = 10;
-      const rampPts: [number, number][] = [];
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        rampPts.push([startX + (endX - startX) * t, startZ + (endZ - startZ) * t]);
-      }
-
-      roads.push({
-        id: ++rampId,
-        name: 'Gardiner Ramp',
-        type: 'motorway_link',
-        lanes: 2,
-        oneway: true,
-        width: 9.5,
-        elevation: 5.0,
-        points: rampPts,
+  // Gardiner outer barrier walls (leaving openings where ramps merge)
+  for (const c of corridors) {
+    if (!c.isElevated) continue;
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    const midX = (c.ax + c.bx) * 0.5;
+    const midZ = (c.az + c.bz) * 0.5;
+    const nearMerge = rampMergeZones.some((m) => Math.hypot(midX - m.x, midZ - m.z) < 28);
+    const px = -dz / len;
+    const pz = dx / len;
+    for (const side of [-1, 1] as const) {
+      if (nearMerge) continue;
+      const off = side * (c.halfW - 0.25);
+      walls.push({
+        ax: c.ax + px * off,
+        az: c.az + pz * off,
+        bx: c.bx + px * off,
+        bz: c.bz + pz * off,
+        y: deckY,
       });
-
-      for (let s = 0; s < steps; s++) {
-        const t0 = s / steps;
-        const t1 = (s + 1) / steps;
-        // Smooth S-curve elevation so crest & base transitions are gentle
-        const smooth0 = t0 * t0 * (3 - 2 * t0);
-        const smooth1 = t1 * t1 * (3 - 2 * t1);
-        corridors.push({
-          ax: rampPts[s][0],
-          az: rampPts[s][1],
-          bx: rampPts[s + 1][0],
-          bz: rampPts[s + 1][1],
-          yStart: 0.6 + smooth0 * (9.5 - 0.6),
-          yEnd: 0.6 + smooth1 * (9.5 - 0.6),
-          halfW: 5.4,
-          name: 'Gardiner Ramp',
-          type: 'motorway_link',
-          lanes: 2,
-          oneway: true,
-          isElevated: false,
-          isRamp: true,
-        });
-      }
     }
   }
 
@@ -186,6 +274,54 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
+  // Authentic Toronto potholes + active road/condo construction sites along ground avenues
+  const potholes: PotholeSpot[] = [];
+  const constructionZones: ConstructionZone[] = [];
+
+  for (let i = 4; i < groundCorridors.length; i += 7) {
+    const c = groundCorridors[i];
+    const mx = (c.ax + c.bx) * 0.5;
+    const mz = (c.az + c.bz) * 0.5;
+    if (Math.hypot(mx, mz) > 460) continue;
+
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    const px = -dz / len;
+    const pz = dx / len;
+    const laneShift = ((i % 3) - 1) * (c.halfW * 0.42);
+
+    if (potholes.length < 65) {
+      potholes.push({
+        x: mx + px * laneShift,
+        z: mz + pz * laneShift,
+        y: 0.61,
+        radius: 1.15 + (i % 3) * 0.35,
+      });
+    }
+
+    if (i % 21 === 0 && constructionZones.length < 20 && len > 10) {
+      constructionZones.push({
+        x: mx + px * (c.halfW * 0.55),
+        z: mz + pz * (c.halfW * 0.55),
+        y: 0.6,
+        angle: Math.atan2(dx, dz),
+        length: Math.min(26, Math.max(14, len * 0.75)),
+        hasCrane: constructionZones.length % 3 === 0,
+        hasExcavator: constructionZones.length % 2 === 0,
+      });
+    }
+  }
+
   const boundaryLocks: BoundaryLock[] = [];
-  return { roads, corridors, walls, turnFillets, intersections, boundaryLocks };
+  return {
+    roads,
+    corridors,
+    walls,
+    turnFillets,
+    intersections,
+    boundaryLocks,
+    potholes,
+    constructionZones,
+  };
 }
