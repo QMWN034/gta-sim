@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { clampToCorridors, loadBakedMap, type RoadCorridor } from '@/sim/mapLoader';
+import { clampToCorridors, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
 import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { buildCityMeshes } from '@/scene/cityBuilder';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
 import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
-import { buildDetailedVehicle } from '@/scene/vehiclesMesh';
+import { buildDetailedVehicle, type VehicleRig } from '@/scene/vehiclesMesh';
+import { buildArticulatedHuman, type ArticulatedHuman } from '@/scene/characterMesh';
 import { PLAYER_VEHICLES, type VehicleId } from '@/sim/vehicles';
 import { SimControlsHud, type TimeOfDay } from '@/components/SimControlsHud';
 import {
@@ -21,43 +22,54 @@ const CAMERA_MODES = ['CHASE', 'HOOD', 'ORBIT'] as const;
 
 interface PedActor {
   id: number;
-  mesh: THREE.Group;
+  human: ArticulatedHuman;
   x: number;
   z: number;
   y: number;
   yaw: number;
+  walkSpeed: number;
   profile: TorontoNpcProfile;
   hostile: boolean;
   cooldown: number;
 }
 
-function buildCharacterMesh(shirtColor: string, pantsColor: string, isPlayer = false) {
-  const g = new THREE.Group();
-  const legMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.85 });
-  const torsoMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: '#c68b59', roughness: 0.65 });
+interface TrafficActor {
+  rig: VehicleRig;
+  corridor: RoadCorridor;
+  t: number;
+  speed: number;
+  isTtc: boolean;
+  routeLabel: string;
+}
 
-  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.82, 0.26), legMat);
-  leftLeg.position.set(-0.16, 0.41, 0);
-  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.82, 0.26), legMat);
-  rightLeg.position.set(0.16, 0.41, 0);
+function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: RoadCorridor[]) {
+  const hw = corridors.filter((c) => c.isElevated || c.isRamp);
+  return buildings.filter((b) => {
+    const fp = b.footprint;
+    if (!fp || fp.length < 3) return false;
+    let cx = 0;
+    let cz = 0;
+    for (const [x, z] of fp) {
+      cx += x;
+      cz += z;
+    }
+    cx /= fp.length;
+    cz /= fp.length;
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.78, 0.34), torsoMat);
-  torso.position.set(0, 1.2, 0);
-
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.38, 0.36), skinMat);
-  head.position.set(0, 1.8, 0);
-
-  g.add(leftLeg, rightLeg, torso, head);
-  if (isPlayer) {
-    const halo = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.72, 24).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
-    );
-    halo.position.y = 0.04;
-    g.add(halo);
-  }
-  return g;
+    const samples: [number, number][] = [[cx, cz], ...fp];
+    for (const [sx, sz] of samples) {
+      for (let i = 0; i < hw.length; i++) {
+        const seg = hw[i];
+        const vx = seg.bx - seg.ax;
+        const vz = seg.bz - seg.az;
+        const lenSq = vx * vx + vz * vz || 1e-6;
+        const u = Math.max(0, Math.min(1, ((sx - seg.ax) * vx + (sz - seg.az) * vz) / lenSq));
+        const d = Math.hypot(sx - (seg.ax + vx * u), sz - (seg.az + vz * u));
+        if (d < seg.halfW + 6.5) return false;
+      }
+    }
+    return true;
+  });
 }
 
 export default function Home() {
@@ -67,12 +79,12 @@ export default function Home() {
   const [camIdx, setCamIdx] = useState(0);
   const [showMinimap, setShowMinimap] = useState(true);
 
-  const [mode, setMode] = useState<'driving' | 'foot'>('driving');
+  const [mode, setMode] = useState<'driving' | 'foot' | 'ttc'>('driving');
   const [life, setLife] = useState(100);
   const [respect, setRespect] = useState(50);
   const [activeNpc, setActiveNpc] = useState<TorontoNpcProfile | null>(null);
   const [npcReply, setNpcReply] = useState<string | null>(null);
-  const [toast, setToast] = useState('WASD drive • F hop out • E talk • Space throw hands');
+  const [toast, setToast] = useState('WASD drive • F hop out / board TTC • E talk • Space punch');
 
   const [hud, setHud] = useState({
     speedKmh: 0,
@@ -85,8 +97,7 @@ export default function Home() {
   const vehicleRef = useRef<VehicleId>(vehicleId);
   const timeRef = useRef<TimeOfDay>(timeOfDay);
   const camIdxRef = useRef<number>(camIdx);
-  const modeRef = useRef<'driving' | 'foot'>(mode);
-  const lifeRef = useRef<number>(life);
+  const modeRef = useRef<'driving' | 'foot' | 'ttc'>(mode);
   const activeNpcRef = useRef<TorontoNpcProfile | null>(activeNpc);
   const actionQueueRef = useRef<Array<'punch' | 'choose1' | 'choose2' | 'choose3' | 'toggleFoot' | 'talk'>>([]);
 
@@ -94,15 +105,10 @@ export default function Home() {
   timeRef.current = timeOfDay;
   camIdxRef.current = camIdx;
   modeRef.current = mode;
-  lifeRef.current = life;
   activeNpcRef.current = activeNpc;
 
   const applyChoice = (opt: DialogueOption) => {
-    setLife((prev) => {
-      const next = Math.max(0, Math.min(100, prev + opt.lifeDelta));
-      lifeRef.current = next;
-      return next;
-    });
+    setLife((prev) => Math.max(0, Math.min(100, prev + opt.lifeDelta)));
     setRespect((prev) => Math.max(0, Math.min(100, prev + opt.respectDelta)));
     setNpcReply(opt.reply);
     speakTorontoLine(opt.reply);
@@ -120,7 +126,7 @@ export default function Home() {
     let disposed = false;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#3b2f4a');
-    scene.fog = new THREE.FogExp2('#3b2f4a', 0.0011);
+    scene.fog = new THREE.FogExp2('#3b2f4a', 0.00105);
 
     const camera = new THREE.PerspectiveCamera(
       60,
@@ -133,7 +139,7 @@ export default function Home() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.12;
     container.appendChild(renderer.domElement);
 
     const hemi = new THREE.HemisphereLight('#e2e8f0', '#334155', 1.15);
@@ -159,20 +165,28 @@ export default function Home() {
     let carRig = buildDetailedVehicle(PLAYER_VEHICLES[currentVehicleId]);
     carAnchor.add(carRig.root);
 
-    const playerFootMesh = buildCharacterMesh('#2563eb', '#1e293b', true);
-    playerFootMesh.visible = false;
-    scene.add(playerFootMesh);
+    const playerHuman = buildArticulatedHuman({
+      jacketColor: '#1d4ed8',
+      pantsColor: '#18181b',
+      hatColor: '#0f172a',
+      isPlayer: true,
+    });
+    playerHuman.root.visible = false;
+    scene.add(playerHuman.root);
 
     let corridors: RoadCorridor[] = [];
     let facadeMats: THREE.MeshStandardMaterial[] = [];
     let assetPack: LoadedAssetPack | null = null;
     const peds: PedActor[] = [];
+    const traffic: TrafficActor[] = [];
+    let boardedTtc: TrafficActor | null = null;
 
     loadBakedMap('/maps/downtown-core.json')
       .then((data) => {
         if (disposed) return;
         const clean = sanitizeRoadNetwork(data.roads);
         corridors = clean.corridors;
+        const safeBuildings = filterBuildingsClearOfHighways(data.buildings ?? [], clean.corridors);
 
         const city = buildCityMeshes({
           roads: clean.roads,
@@ -181,31 +195,59 @@ export default function Home() {
           turnFillets: clean.turnFillets,
           intersections: clean.intersections,
           boundaryLocks: clean.boundaryLocks,
-          buildings: data.buildings ?? [],
+          buildings: safeBuildings,
         });
         facadeMats = city.facadeMats;
         scene.add(city.group);
 
-        // Spawn interactive Torontomans on ground corridors
-        const shirts = ['#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#f43f5e'];
+        // Spawn 75 animated Torontomans near downtown streets
+        const jackets = ['#dc2626', '#059669', '#d97706', '#7c3aed', '#0284c7', '#18181b', '#e11d48'];
+        const hats = ['#111827', '#dc2626', '#1d4ed8', null, null];
         const groundCorridors = clean.corridors.filter((c) => !c.isElevated && !c.isRamp);
-        for (let i = 0; i < Math.min(42, groundCorridors.length); i += 3) {
+
+        for (let i = 0; i < groundCorridors.length && peds.length < 75; i += 2) {
           const c = groundCorridors[i];
-          const px = (c.ax + c.bx) * 0.5 + (i % 2 === 0 ? 5.5 : -5.5);
+          const px = (c.ax + c.bx) * 0.5 + (peds.length % 2 === 0 ? 5.2 : -5.2);
           const pz = (c.az + c.bz) * 0.5;
-          const pedMesh = buildCharacterMesh(shirts[peds.length % shirts.length], '#27272a', false);
-          pedMesh.position.set(px, 0.55, pz);
-          scene.add(pedMesh);
+          const human = buildArticulatedHuman({
+            jacketColor: jackets[peds.length % jackets.length],
+            pantsColor: peds.length % 3 === 0 ? '#334155' : '#18181b',
+            hatColor: hats[peds.length % hats.length],
+          });
+          human.root.position.set(px, 0.58, pz);
+          scene.add(human.root);
           peds.push({
             id: peds.length + 1,
-            mesh: pedMesh,
+            human,
             x: px,
             z: pz,
-            y: 0.55,
+            y: 0.58,
             yaw: Math.random() * Math.PI * 2,
+            walkSpeed: peds.length % 3 === 0 ? 0 : 1.35,
             profile: createTorontoNpcProfile(peds.length + 1, c.name || 'Downtown Toronto'),
             hostile: false,
             cooldown: 0,
+          });
+        }
+
+        // Spawn 130 NPC cars + 14 rideable TTC Streetcars across ground & Gardiner corridors
+        const npcSpecs = [PLAYER_VEHICLES.sedan, PLAYER_VEHICLES.suv, PLAYER_VEHICLES.coupe];
+        const npcColors = ['#e2e8f0', '#334155', '#0f172a', '#2563eb', '#dc2626', '#ca8a04', '#475569'];
+        const driveCorridors = clean.corridors.filter((c) => !c.isRamp && Math.hypot(c.bx - c.ax, c.bz - c.az) > 12);
+
+        for (let i = 0; i < driveCorridors.length && traffic.length < 144; i++) {
+          const c = driveCorridors[i];
+          const isTtc = !c.isElevated && traffic.length % 10 === 0;
+          const baseSpec = npcSpecs[traffic.length % npcSpecs.length];
+          const rig = buildDetailedVehicle(baseSpec, isTtc, npcColors[traffic.length % npcColors.length]);
+          scene.add(rig.root);
+          traffic.push({
+            rig,
+            corridor: c,
+            t: (i * 0.37) % 1,
+            speed: isTtc ? 11.5 : c.isElevated ? 25 : 14.5,
+            isTtc,
+            routeLabel: isTtc ? (traffic.length % 20 === 0 ? '504 King Streetcar' : '510 Spadina Streetcar') : 'Traffic',
           });
         }
 
@@ -254,11 +296,13 @@ export default function Home() {
     let carZ = 0;
     let carY = 0.72;
     let carYaw = 0;
+    let carPitch = 0;
     let speed = 0;
+    let steerAngle = 0;
 
     let footX = 0;
     let footZ = 0;
-    let footY = 0.55;
+    let footY = 0.58;
     let footYaw = 0;
 
     let punchTimer = 0;
@@ -279,13 +323,26 @@ export default function Home() {
       return best;
     };
 
+    const findNearestTtc = (x: number, z: number, maxDist: number) => {
+      let best: TrafficActor | null = null;
+      let bestD = maxDist;
+      for (const tr of traffic) {
+        if (!tr.isTtc) continue;
+        const d = Math.hypot(tr.rig.root.position.x - x, tr.rig.root.position.z - z);
+        if (d < bestD) {
+          bestD = d;
+          best = tr;
+        }
+      }
+      return best;
+    };
+
     const tick = (now: number) => {
       if (disposed) return;
       rafId = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      // Swap sculpted vehicle when HUD selector changes
       if (vehicleRef.current !== currentVehicleId) {
         currentVehicleId = vehicleRef.current;
         carAnchor.remove(carRig.root);
@@ -293,67 +350,92 @@ export default function Home() {
         carAnchor.add(carRig.root);
       }
 
-      // Time-of-day lighting
       const tod = timeRef.current as string;
-      const skyHex = tod === 'night' ? '#0b1020' : tod === 'sunset' || tod === 'sunrise' ? '#7c4d6b' : '#4a6fa5';
+      const skyHex = tod === 'night' ? '#0b1020' : tod === 'sunset' ? '#7c4d6b' : '#4a6fa5';
       scene.background = new THREE.Color(skyHex);
       if (scene.fog instanceof THREE.FogExp2) scene.fog.color.set(skyHex);
-      sun.intensity = tod === 'night' ? 0.35 : tod === 'sunset' || tod === 'sunrise' ? 1.5 : 2.2;
+      sun.intensity = tod === 'night' ? 0.35 : tod === 'sunset' ? 1.5 : 2.2;
       hemi.intensity = tod === 'night' ? 0.45 : 1.15;
       for (const m of facadeMats) {
-        m.emissiveIntensity = tod === 'night' ? 0.75 : tod === 'sunset' || tod === 'sunrise' ? 0.35 : 0.08;
+        m.emissiveIntensity = tod === 'night' ? 0.75 : tod === 'sunset' ? 0.35 : 0.08;
       }
       district.update(timeRef.current, now * 0.001);
+
+      // Update moving traffic & rideable TTC streetcars
+      for (const tr of traffic) {
+        const segLen = Math.hypot(tr.corridor.bx - tr.corridor.ax, tr.corridor.bz - tr.corridor.az) || 1;
+        tr.t += (tr.speed * dt) / segLen;
+        if (tr.t > 1) tr.t -= 1;
+        const tx = tr.corridor.ax + (tr.corridor.bx - tr.corridor.ax) * tr.t;
+        const tz = tr.corridor.az + (tr.corridor.bz - tr.corridor.az) * tr.t;
+        const ty = tr.corridor.yStart + (tr.corridor.yEnd - tr.corridor.yStart) * tr.t + 0.05;
+        const yaw = Math.atan2(tr.corridor.bx - tr.corridor.ax, tr.corridor.bz - tr.corridor.az);
+        tr.rig.root.position.set(tx, ty, tz);
+        tr.rig.root.rotation.y = yaw;
+        tr.rig.spinWheels(tr.speed * dt);
+      }
 
       // Process queued actions
       while (actionQueueRef.current.length > 0) {
         const act = actionQueueRef.current.shift()!;
         if (act === 'toggleFoot') {
-          if (modeRef.current === 'driving') {
-            footX = carX + Math.cos(carYaw) * 2.8;
-            footZ = carZ - Math.sin(carYaw) * 2.8;
-            footY = carY - 0.15;
-            footYaw = carYaw;
-            playerFootMesh.visible = true;
+          if (modeRef.current === 'ttc') {
+            if (boardedTtc) {
+              footX = boardedTtc.rig.root.position.x + 2.8;
+              footZ = boardedTtc.rig.root.position.z;
+              footY = boardedTtc.rig.root.position.y;
+            }
+            boardedTtc = null;
+            playerHuman.root.visible = true;
             setMode('foot');
             modeRef.current = 'foot';
-            setToast('On foot — walk up to a Torontoman & press E');
+            setToast('Hopped off the TTC streetcar');
+          } else if (modeRef.current === 'driving') {
+            footX = carX + Math.cos(carYaw) * 2.8;
+            footZ = carZ - Math.sin(carYaw) * 2.8;
+            footY = carY - 0.14;
+            footYaw = carYaw;
+            playerHuman.root.visible = true;
+            setMode('foot');
+            modeRef.current = 'foot';
+            setToast('On foot — E to talk to Torontomans • F near TTC to ride');
           } else {
-            const distToCar = Math.hypot(footX - carX, footZ - carZ);
-            if (distToCar < 9) {
-              playerFootMesh.visible = false;
+            const nearTtc = findNearestTtc(footX, footZ, 12);
+            if (nearTtc) {
+              boardedTtc = nearTtc;
+              playerHuman.root.visible = false;
+              setActiveNpc(null);
+              setMode('ttc');
+              modeRef.current = 'ttc';
+              setToast(`Riding ${nearTtc.routeLabel} (Presto tapped • Press F to exit)`);
+            } else if (Math.hypot(footX - carX, footZ - carZ) < 10) {
+              playerHuman.root.visible = false;
               setActiveNpc(null);
               setNpcReply(null);
               setMode('driving');
               modeRef.current = 'driving';
               setToast('Back in the whip');
             } else {
-              setToast('Walk closer to your car to hop back in');
+              setToast('Walk closer to your car or a red TTC streetcar to board');
             }
           }
         } else if (act === 'talk') {
-          const near = findNearestPed(
-            modeRef.current === 'foot' ? footX : carX,
-            modeRef.current === 'foot' ? footZ : carZ,
-            10
-          );
+          const px = modeRef.current === 'foot' ? footX : modeRef.current === 'ttc' && boardedTtc ? boardedTtc.rig.root.position.x : carX;
+          const pz = modeRef.current === 'foot' ? footZ : modeRef.current === 'ttc' && boardedTtc ? boardedTtc.rig.root.position.z : carZ;
+          const near = findNearestPed(px, pz, 11);
           if (near) {
             setActiveNpc(near.profile);
             setNpcReply(null);
             speakTorontoLine(near.profile.greeting);
           } else {
-            setToast('No Torontoman in talking range (press F to walk)');
+            setToast('No Torontoman nearby — press F to walk over');
           }
         } else if (act === 'punch') {
-          punchTimer = 0.28;
-          const near = findNearestPed(
-            modeRef.current === 'foot' ? footX : carX,
-            modeRef.current === 'foot' ? footZ : carZ,
-            4.5
-          );
-          if (near) {
+          punchTimer = 0.3;
+          const near = findNearestPed(footX, footZ, 4.5);
+          if (modeRef.current === 'foot' && near) {
             near.hostile = true;
-            near.cooldown = 1.4;
+            near.cooldown = 1.3;
             setActiveNpc(near.profile);
             setNpcReply('Yo! Watch the hands, fam!');
             setRespect((r) => Math.max(0, r - 8));
@@ -375,103 +457,155 @@ export default function Home() {
         }
       }
 
-      // Driving vs On-foot physics
       let streetName = 'Bremner Boulevard';
       let speedLimit = 50;
 
-      if (modeRef.current === 'driving') {
+      if (modeRef.current === 'ttc' && boardedTtc) {
+        footX = boardedTtc.rig.root.position.x;
+        footZ = boardedTtc.rig.root.position.z;
+        footY = boardedTtc.rig.root.position.y + 1.2;
+        footYaw = boardedTtc.rig.root.rotation.y;
+        streetName = boardedTtc.routeLabel;
+        speedLimit = 50;
+      } else if (modeRef.current === 'driving') {
         const accel = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 0.75 : 0);
         const steer = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
-        speed += accel * 34 * dt;
-        speed *= Math.pow(0.42, dt);
-        if (Math.abs(speed) > 0.4) {
-          carYaw += steer * 2.1 * dt * Math.sign(speed);
+        steerAngle += (steer * 0.42 - steerAngle) * Math.min(1, dt * 10);
+
+        // Real slope gravity along ramp pitch (-g * sin(pitch))
+        const slopeAccel = -9.81 * Math.sin(carPitch) * 1.45;
+        speed += (accel * 34 + slopeAccel) * dt;
+        speed *= Math.pow(0.45, dt);
+
+        if (Math.abs(speed) > 0.35) {
+          carYaw += steer * 2.15 * dt * Math.sign(speed);
         }
-        let nextX = carX + Math.sin(carYaw) * speed * dt;
-        let nextZ = carZ + Math.cos(carYaw) * speed * dt;
+
+        const stepDist = speed * dt;
+        let nextX = carX + Math.sin(carYaw) * stepDist;
+        let nextZ = carZ + Math.cos(carYaw) * stepDist;
 
         if (corridors.length > 0) {
           const snapped = clampToCorridors(nextX, nextZ, carY, corridors);
           if (snapped) {
             nextX = snapped.x;
             nextZ = snapped.z;
-            carY += (snapped.y + 0.14 - carY) * Math.min(1, dt * 14);
-            if (snapped.clamped) speed *= 0.5;
-            streetName = snapped.seg.isElevated ? 'Gardiner Expressway' : snapped.seg.name || 'Downtown Toronto';
-            speedLimit = snapped.seg.isElevated ? 100 : 50;
+            const targetY = snapped.y + 0.06;
+            const dy = targetY - carY;
+            carY += dy * Math.min(1, dt * 16);
+
+            // Compute signed road slope along vehicle heading for gravity & pitch tilt
+            const segDx = snapped.seg.bx - snapped.seg.ax;
+            const segDz = snapped.seg.bz - snapped.seg.az;
+            const segLen = Math.hypot(segDx, segDz) || 1;
+            const segSlope = (snapped.seg.yEnd - snapped.seg.yStart) / segLen;
+            const align = (segDx / segLen) * Math.sin(carYaw) + (segDz / segLen) * Math.cos(carYaw);
+            const targetPitch = -Math.atan(segSlope * align);
+            carPitch += (targetPitch - carPitch) * Math.min(1, dt * 10);
+
+            if (snapped.clamped) speed *= 0.55;
+            streetName = snapped.seg.isElevated
+              ? 'Gardiner Expressway'
+              : snapped.seg.isRamp
+                ? 'Gardiner Ramp'
+                : snapped.seg.name || 'Downtown Toronto';
+            speedLimit = snapped.seg.isElevated ? 100 : snapped.seg.isRamp ? 60 : 50;
           }
         }
+
         carX = nextX;
         carZ = nextZ;
         carAnchor.position.set(carX, carY, carZ);
-        carAnchor.rotation.y = carYaw;
+        carAnchor.rotation.set(carPitch, carYaw, 0, 'YXZ');
+        carRig.setSteer(steerAngle);
+        carRig.spinWheels(stepDist);
       } else {
         const moveF = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
         const turn = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
         footYaw += turn * 2.8 * dt;
-        footX += Math.sin(footYaw) * moveF * 6.5 * dt;
-        footZ += Math.cos(footYaw) * moveF * 6.5 * dt;
-        playerFootMesh.position.set(footX, footY, footZ);
-        playerFootMesh.rotation.y = footYaw;
-        if (punchTimer > 0) {
-          punchTimer -= dt;
-          playerFootMesh.rotation.x = -0.55;
-        } else {
-          playerFootMesh.rotation.x = 0;
+        const walkVel = moveF * 6.8;
+        footX += Math.sin(footYaw) * walkVel * dt;
+        footZ += Math.cos(footYaw) * walkVel * dt;
+
+        if (corridors.length > 0) {
+          const snapped = clampToCorridors(footX, footZ, footY, corridors);
+          if (snapped) {
+            footY += (snapped.y + 0.02 - footY) * Math.min(1, dt * 14);
+            streetName = snapped.seg.name || 'Downtown Toronto';
+          }
         }
+
+        playerHuman.root.position.set(footX, footY, footZ);
+        playerHuman.root.rotation.y = footYaw;
+        if (punchTimer > 0) punchTimer -= dt;
+        playerHuman.animate(dt, Math.abs(walkVel), punchTimer > 0);
       }
 
-      // Hostile NPCs swing back when you fight
+      // Animate Torontomans wandering & fighting
       for (const p of peds) {
         if (p.cooldown > 0) p.cooldown -= dt;
         if (p.hostile && modeRef.current === 'foot') {
           const dx = footX - p.x;
           const dz = footZ - p.z;
           const dist = Math.hypot(dx, dz);
-          if (dist > 1.6) {
-            p.x += (dx / dist) * 4.4 * dt;
-            p.z += (dz / dist) * 4.4 * dt;
-            p.mesh.position.set(p.x, p.y, p.z);
-          } else if (p.cooldown <= 0) {
-            p.cooldown = 1.6;
-            setLife((prev) => {
-              const next = Math.max(0, prev - 14);
-              lifeRef.current = next;
-              if (next <= 0) {
-                setToast('KO’d! Respawned at St. Mike’s / Downtown • Life restored');
-                footX = carX;
-                footZ = carZ;
-                p.hostile = false;
-                return 100;
-              }
-              return next;
-            });
+          if (dist > 1.5) {
+            p.x += (dx / dist) * 4.5 * dt;
+            p.z += (dz / dist) * 4.5 * dt;
+            p.yaw = Math.atan2(dx, dz);
+            p.human.root.position.set(p.x, p.y, p.z);
+            p.human.root.rotation.y = p.yaw;
+            p.human.animate(dt, 4.5, false);
+          } else {
+            p.human.animate(dt, 0, p.cooldown > 1.1);
+            if (p.cooldown <= 0) {
+              p.cooldown = 1.5;
+              setLife((prev) => {
+                const next = Math.max(0, prev - 14);
+                if (next <= 0) {
+                  setToast('KO’d! Respawned at St. Mike’s • Life restored');
+                  footX = carX;
+                  footZ = carZ;
+                  p.hostile = false;
+                  return 100;
+                }
+                return next;
+              });
+            }
           }
+        } else if (p.walkSpeed > 0) {
+          p.yaw += Math.sin(now * 0.0007 + p.id) * 0.35 * dt;
+          p.x += Math.sin(p.yaw) * p.walkSpeed * dt;
+          p.z += Math.cos(p.yaw) * p.walkSpeed * dt;
+          p.human.root.position.set(p.x, p.y, p.z);
+          p.human.root.rotation.y = p.yaw;
+          p.human.animate(dt, p.walkSpeed, false);
+        } else {
+          p.human.animate(dt, 0, false);
         }
       }
 
       // Camera follow
-      const targetX = modeRef.current === 'foot' ? footX : carX;
-      const targetY = modeRef.current === 'foot' ? footY + 1.5 : carY + 1.4;
-      const targetZ = modeRef.current === 'foot' ? footZ : carZ;
-      const targetYaw = modeRef.current === 'foot' ? footYaw : carYaw;
+      const targetX = modeRef.current === 'driving' ? carX : footX;
+      const targetY = modeRef.current === 'driving' ? carY + 1.4 : footY + 1.55;
+      const targetZ = modeRef.current === 'driving' ? carZ : footZ;
+      const targetYaw = modeRef.current === 'driving' ? carYaw : footYaw;
       const camMode = CAMERA_MODES[camIdxRef.current];
 
       if (camMode === 'HOOD') {
-        camera.position.set(targetX, targetY + 0.6, targetZ);
+        camera.position.set(targetX, targetY + 0.55, targetZ);
         camera.lookAt(targetX + Math.sin(targetYaw) * 28, targetY + 0.2, targetZ + Math.cos(targetYaw) * 28);
       } else if (camMode === 'ORBIT') {
         camera.position.lerp(new THREE.Vector3(targetX, targetY + 26, targetZ + 26), 0.08);
         camera.lookAt(targetX, targetY, targetZ);
       } else {
-        const dist = modeRef.current === 'foot' ? 7.5 : 13;
+        const dist = modeRef.current === 'foot' ? 6.8 : modeRef.current === 'ttc' ? 18 : 12.5;
         const desired = new THREE.Vector3(
           targetX - Math.sin(targetYaw) * dist,
-          targetY + (modeRef.current === 'foot' ? 3.4 : 5.2),
+          targetY + (modeRef.current === 'foot' ? 2.8 : modeRef.current === 'ttc' ? 6.5 : 4.8),
           targetZ - Math.cos(targetYaw) * dist
         );
-        camera.position.lerp(desired, 0.12);
-        camera.lookAt(targetX + Math.sin(targetYaw) * 6, targetY + 0.6, targetZ + Math.cos(targetYaw) * 6);
+        camera.position.lerp(desired, 0.13);
+        camera.lookAt(targetX + Math.sin(targetYaw) * 6, targetY + 0.5, targetZ + Math.cos(targetYaw) * 6);
       }
 
       renderer.render(scene, camera);
@@ -479,13 +613,25 @@ export default function Home() {
       hudTimer += dt;
       if (hudTimer >= 0.1) {
         hudTimer = 0;
-        const kmh = modeRef.current === 'driving' ? Math.abs(speed) * 3.6 : 0;
+        const kmh =
+          modeRef.current === 'driving'
+            ? Math.abs(speed) * 3.6
+            : modeRef.current === 'ttc' && boardedTtc
+              ? boardedTtc.speed * 3.6
+              : 0;
         setHud({
           speedKmh: kmh,
           speedLimit,
           streetName,
           elevationM: targetY,
-          gear: modeRef.current === 'foot' ? 'FT' : kmh < 1 ? 'P' : `D${Math.min(6, Math.floor(kmh / 32) + 1)}`,
+          gear:
+            modeRef.current === 'ttc'
+              ? 'TTC'
+              : modeRef.current === 'foot'
+                ? 'FT'
+                : kmh < 1
+                  ? 'P'
+                  : `D${Math.min(6, Math.floor(kmh / 32) + 1)}`,
         });
       }
     };
@@ -509,7 +655,7 @@ export default function Home() {
       <div ref={mountRef} className="h-full w-full" />
 
       <SimControlsHud
-        vehicleId={(vehicleId === 'sedan' || vehicleId === 'suv' ? vehicleId : 'coupe')}
+        vehicleId={vehicleId === 'sedan' || vehicleId === 'suv' ? vehicleId : 'coupe'}
         onSelectVehicle={(v) => setVehicleId(v)}
         timeOfDay={timeOfDay}
         onSelectTime={setTimeOfDay}
@@ -539,7 +685,7 @@ export default function Home() {
           <div className="h-full bg-amber-400 transition-all" style={{ width: `${respect}%` }} />
         </div>
         <div className="mt-1 text-[11px] text-zinc-300">
-          {mode === 'foot' ? 'ON FOOT' : 'DRIVING'} • {toast}
+          {mode === 'ttc' ? 'RIDING TTC' : mode === 'foot' ? 'ON FOOT' : 'DRIVING'} • {toast}
         </div>
       </div>
 
