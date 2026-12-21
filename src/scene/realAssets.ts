@@ -30,7 +30,8 @@ export async function loadAssetPack(manifestUrl = '/models/manifest.json'): Prom
   group.name = 'RealAssetPack';
 
   const loadedIds: string[] = [];
-  const disposables: Array<{ dispose: () => void }> = [];
+  const disposableSet = new Set<{ dispose: () => void }>();
+  const track = (d?: { dispose?: () => void } | null) => { if (d && typeof d.dispose === "function") disposableSet.add(d as { dispose: () => void }); };
 
   let manifest: AssetManifest | null = null;
   try {
@@ -54,7 +55,7 @@ export async function loadAssetPack(manifestUrl = '/models/manifest.json'): Prom
         });
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 4;
-        disposables.push(tex);
+        track(tex);
 
         const planeGeo = new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2);
         const planeMat = new THREE.MeshStandardMaterial({
@@ -63,7 +64,7 @@ export async function loadAssetPack(manifestUrl = '/models/manifest.json'): Prom
           polygonOffset: true,
           polygonOffsetFactor: -3,
         });
-        disposables.push(planeGeo, planeMat);
+        track(planeGeo); track(planeMat);
 
         const groundOverlay = new THREE.Mesh(planeGeo, planeMat);
         groundOverlay.position.set(0, 0.08, 0);
@@ -104,9 +105,9 @@ export async function loadAssetPack(manifestUrl = '/models/manifest.json'): Prom
             obj.receiveShadow = true;
             const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
             for (const m of mats) {
-              if (m && 'dispose' in m) disposables.push(m);
+              if (m && 'dispose' in m) track(m);
             }
-            disposables.push(obj.geometry);
+            track(obj.geometry);
           }
         });
 
@@ -125,7 +126,7 @@ export async function loadAssetPack(manifestUrl = '/models/manifest.json'): Prom
     loadedIds,
     hideProceduralBuildings: Boolean(manifest.hideProceduralBuildingsWhenLoaded && loadedIds.length > 0),
     dispose: () => {
-      for (const d of disposables) d.dispose();
+      for (const d of disposableSet) d.dispose();
     },
   };
 }
