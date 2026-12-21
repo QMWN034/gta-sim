@@ -283,3 +283,93 @@ export async function playTorontoVoice(text: string, preferredVoiceId?: string) 
     }
   }
 }
+
+export type TorontoSfxKind = 'rev' | 'crash' | 'hit' | 'ttc_bell';
+const clientSfxUrls = new Map<TorontoSfxKind, string>();
+const clientSfxInflight = new Set<TorontoSfxKind>();
+
+function playSynthFallback(kind: TorontoSfxKind) {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    const now = ctx.currentTime;
+    if (kind === 'rev') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(75, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.45);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.9);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+      osc.start(now);
+      osc.stop(now + 0.95);
+    } else if (kind === 'crash') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(130, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.4);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now);
+      osc.stop(now + 0.42);
+    } else if (kind === 'ttc_bell') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(45, now + 0.18);
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    }
+  } catch {
+    // Ignore audio context blocks
+  }
+}
+
+export async function playTorontoSfx(kind: TorontoSfxKind) {
+  if (typeof window === 'undefined') return;
+  const cachedUrl = clientSfxUrls.get(kind);
+  if (cachedUrl) {
+    const a = new Audio(cachedUrl);
+    a.volume = 0.75;
+    a.play().catch(() => {});
+    return;
+  }
+
+  if (clientSfxInflight.has(kind)) return;
+  clientSfxInflight.add(kind);
+
+  try {
+    const res = await fetch('/api/sfx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    });
+    if (res.ok && res.headers.get('content-type')?.includes('audio/')) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      clientSfxUrls.set(kind, url);
+      const a = new Audio(url);
+      a.volume = 0.75;
+      await a.play();
+      return;
+    }
+  } catch {
+    // Fall back to synth
+  } finally {
+    clientSfxInflight.delete(kind);
+  }
+
+  playSynthFallback(kind);
+}

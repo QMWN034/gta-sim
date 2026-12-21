@@ -14,6 +14,7 @@ import { SimControlsHud, type TimeOfDay } from '@/components/SimControlsHud';
 import voicePack from '@/config/voicePack.json';
 import {
   createTorontoNpcProfile,
+  playTorontoSfx,
   playTorontoVoice,
   type DialogueOption,
   type TorontoNpcProfile,
@@ -319,6 +320,7 @@ export default function Home() {
       if (k === 'c') setCamIdx((prev) => (prev + 1) % CAMERA_MODES.length);
       if (k === 'm') setShowMinimap((prev) => !prev);
       if (k === 'v') setShowVoiceDrawer((prev) => !prev);
+      if (k === 'r' && modeRef.current === 'driving') void playTorontoSfx('rev');
       if (k === 'f') actionQueueRef.current.push('toggleFoot');
       if (k === 'e') actionQueueRef.current.push('talk');
       if (k === 'k') actionQueueRef.current.push('kick');
@@ -472,6 +474,7 @@ export default function Home() {
               setActiveNpc(null);
               setMode('ttc');
               modeRef.current = 'ttc';
+              void playTorontoSfx('ttc_bell');
               setSubtitle({ speaker: 'TTC Automated Stop', text: `Next stop: ${nearTtc.routeLabel} • Presto accepted.` });
             } else if (Math.hypot(footX - carX, footZ - carZ) < 10) {
               if (impoundRef.current > 0) {
@@ -498,6 +501,7 @@ export default function Home() {
           }
         } else if (act === 'jab' || act === 'hook' || act === 'kick') {
           activeMove = act;
+          void playTorontoSfx('hit');
           moveDuration = act === 'kick' ? 0.42 : 0.3;
           moveTimer = moveDuration;
           const near = findNearestPed(footX, footZ, 4.8);
@@ -570,7 +574,10 @@ export default function Home() {
             const targetPitch = -Math.atan(segSlope * align);
             carPitch += (targetPitch - carPitch) * Math.min(1, dt * 10);
 
-            if (snapped.clamped) speed *= 0.65;
+            if (snapped.clamped) {
+              if (Math.abs(speed) > 9) void playTorontoSfx('crash');
+              speed *= 0.65;
+            }
             streetName = snapped.seg.isElevated
               ? 'Gardiner Expressway'
               : snapped.seg.isRamp

@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { ElevenLabsClient } from '@elevenlabs/elevenlabs-js';
+
+const audioCache = new Map<string, ArrayBuffer>();
 
 export async function POST(req: Request) {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) {
+  if (!process.env.ELEVENLABS_API_KEY) {
     return NextResponse.json({ fallback: true }, { status: 200 });
   }
 
@@ -12,26 +14,32 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing text or voiceId' }, { status: 400 });
     }
 
-    const upstream = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
-      method: 'POST',
-      headers: {
-        'xi-api-key': apiKey,
-        'Content-Type': 'application/json',
-        Accept: 'audio/mpeg',
-      },
-      body: JSON.stringify({
-        text,
-        model_id: 'eleven_turbo_v2_5',
-        voice_settings: { stability: 0.42, similarity_boost: 0.82, style: 0.45 },
-      }),
-    });
-
-    if (!upstream.ok) {
-      return NextResponse.json({ fallback: true }, { status: 200 });
+    const cacheKey = `${voiceId}:${text}`;
+    const cached = audioCache.get(cacheKey);
+    if (cached) {
+      return new Response(cached, {
+        status: 200,
+        headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=86400' },
+      });
     }
 
-    const audioBuffer = await upstream.arrayBuffer();
-    return new Response(audioBuffer, {
+    const client = new ElevenLabsClient({ apiKey: process.env.ELEVENLABS_API_KEY });
+    const stream = await client.textToSpeech.convert(voiceId, {
+      text,
+      modelId: 'eleven_turbo_v2_5',
+      outputFormat: 'mp3_44100_128',
+      voiceSettings: {
+        stability: 0.35,
+        similarityBoost: 0.85,
+        style: 0.55,
+        useSpeakerBoost: true,
+      },
+    });
+
+    const buf = await new Response(stream).arrayBuffer();
+    if (audioCache.size < 120) audioCache.set(cacheKey, buf);
+
+    return new Response(buf, {
       status: 200,
       headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=86400' },
     });
