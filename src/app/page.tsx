@@ -929,21 +929,21 @@ export default function Home() {
 
             // Tall left/right concrete barrier walls on Gardiner & ramps (no crossing to opposing lanes)
             if (isElevated && !isRamp && i % 6 === 0 && scene.children.length < 15000) {
-              const segL = Math.max(8, Math.hypot(next[0] - prev[0], next[1] - prev[1]) * 6.2);
-              for (const side of [-1, 1]) {
-                const wx = x + px * side;
-                const wz = z + pz * side;
-                const wall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.35, segL), wallMat);
-                wall.position.set(wx, yAtPt + 1.15, wz);
-                wall.rotation.y = Math.atan2(dx, dz);
-                scene.add(wall);
-                const hdx = dx * segL * 0.5;
-                const hdz = dz * segL * 0.5;
-                gardinerWalls.push({ ax: wx - hdx, az: wz - hdz, bx: wx + hdx, bz: wz + hdz, y: yAtPt });
+                const segL = Math.max(8, Math.hypot(next[0] - prev[0], next[1] - prev[1]) * 6.2);
+                for (const side of [-1, 1]) {
+                  const wx = x + px * side;
+                  const wz = z + pz * side;
+                  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.35, segL), wallMat);
+                  wall.position.set(wx, yAtPt + 1.15, wz);
+                  wall.rotation.y = Math.atan2(dx, dz);
+                  scene.add(wall);
+                  const hdx = dx * segL * 0.5;
+                  const hdz = dz * segL * 0.5;
+                  gardinerWalls.push({ ax: wx - hdx, az: wz - hdz, bx: wx + hdx, bz: wz + hdz, y: yAtPt });
+                }
               }
-            }
 
-            if (isElevated && i % 36 === 0) {
+              if (isElevated && i % 36 === 0) {
                 const gantry = new THREE.Group();
                 const bar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2.2, 0.35, 0.35), poleMat);
                 bar.position.set(0, 6.8, 0);
@@ -1365,7 +1365,6 @@ export default function Home() {
           speed = 0;
         }
       }
-
       car.position.set(nextX, currentY, nextZ);
       car.rotation.y = heading + driftAngle;
       playerRig.bodyGroup.rotation.x = -pitch * 0.55;
