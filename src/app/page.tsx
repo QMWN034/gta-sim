@@ -127,7 +127,7 @@ export default function Home() {
 
         for (const r of clean.roads) {
           const pts = r.points;
-          if (pts.length >= 3 && npcs.length < 220) {
+          if (r.elevation <= 2 && pts.length >= 3 && npcs.length < 220) {
             const spec = PLAYER_VEHICLES[npcs.length % 2 === 0 ? 'sedan' : 'suv'];
             const rig = buildDetailedVehicle(spec, npcs.length % 27 === 0);
             scene.add(rig.root);
@@ -136,8 +136,8 @@ export default function Home() {
               pts,
               seg: 0,
               t: (npcs.length * 0.23) % 1,
-              speed: r.elevation > 2 ? 26 : 12,
-              y: r.elevation > 2 ? r.elevation + 0.12 : 0.65,
+              speed: 12,
+              y: 0.65,
             });
           }
         }
