@@ -236,7 +236,8 @@ export function buildCityMeshes(params: {
 
   // Intersection pads
   for (const n of params.intersections) {
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), getRoadMat(false, 4, false));
+    const padMat = new THREE.MeshStandardMaterial({ color: "#1c2129", roughness: 0.92, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -3 });
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), padMat);
     pad.position.set(n.x, n.y + 0.06, n.z);
     group.add(pad);
   }

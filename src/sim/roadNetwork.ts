@@ -61,7 +61,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     return { dist: bestD, y: bestY };
   };
 
-  // 1. Keep real Gardiner ramps (>= 32m, at least one end within 85m of deck) & deduplicate parallel ways
+  // 1. Keep only real long Gardiner ramps; deduplicate parallel ways aggressively
   const seenCorridorKeys = new Set<string>();
   const roads: BakedRoad[] = [];
 
@@ -76,11 +76,11 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
       const end = r.points[r.points.length - 1];
       const dStart = distToDeck(start[0], start[1]).dist;
       const dEnd = distToDeck(end[0], end[1]).dist;
-      if (len < 32 || Math.min(dStart, dEnd) > 85) continue;
+      if (len < 68 || Math.min(dStart, dEnd) > 55) continue;
     }
 
     const mid = r.points[Math.floor(r.points.length / 2)];
-    const bucket = r.elevation > 2 ? 32 : 16;
+    const bucket = r.elevation > 2 ? 56 : 20;
     const key = `${r.elevation > 2 ? 'E' : 'G'}:${isLink ? 'L' : 'M'}:${Math.round(mid[0] / bucket)}:${Math.round(mid[1] / bucket)}:${r.oneway ? 1 : 0}`;
     if (seenCorridorKeys.has(key)) continue;
     seenCorridorKeys.add(key);
@@ -105,8 +105,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, az] = pts[i];
       const [bx, bz] = pts[i + 1];
-      const segLen = Math.hypot(bx - ax, bz - az);
-      if (segLen < 1) continue;
+      if (Math.hypot(bx - ax, bz - az) < 1) continue;
 
       const t0 = i / (pts.length - 1);
       const t1 = (i + 1) / (pts.length - 1);
@@ -168,7 +167,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
         const ix = (a.bx + b.ax) * 0.5;
         const iz = (a.bz + b.az) * 0.5;
         if (turnFillets.length < 280) turnFillets.push({ x: ix, z: iz, radius: 11.5 });
-        if (intersections.length < 90 && !intersections.some((n) => Math.hypot(n.x - ix, n.z - iz) < 42)) {
+        if (intersections.length < 75 && !intersections.some((n) => Math.hypot(n.x - ix, n.z - iz) < 48)) {
           intersections.push({ x: ix, z: iz, y: a.yStart });
         }
         break;
@@ -176,7 +175,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     }
   }
 
-  // 5. Dead-end boundary locks where a road corridor terminates with no continuing segment
+  // 5. Boundary locks only at far outer endpoints (at least 240m from origin, max 24)
   const boundaryLocks: BoundaryLock[] = [];
   for (const r of roads) {
     if (r.type.endsWith('_link')) continue;
@@ -186,11 +185,12 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
       { pt: pts[pts.length - 1], dirFrom: pts[pts.length - 2] },
     ];
     for (const ep of endpoints) {
+      if (Math.hypot(ep.pt[0], ep.pt[1]) < 240) continue;
       const connected = roads.some((other) => {
         if (other === r) return false;
-        return other.points.some(([ox, oz]) => Math.hypot(ox - ep.pt[0], oz - ep.pt[1]) < 16);
+        return other.points.some(([ox, oz]) => Math.hypot(ox - ep.pt[0], oz - ep.pt[1]) < 26);
       });
-      if (!connected && boundaryLocks.length < 85) {
+      if (!connected && boundaryLocks.length < 24 && !boundaryLocks.some((l) => Math.hypot(l.x - ep.pt[0], l.z - ep.pt[1]) < 75)) {
         const angle = Math.atan2(ep.dirFrom[0] - ep.pt[0], ep.dirFrom[1] - ep.pt[1]);
         boundaryLocks.push({ x: ep.pt[0], y: r.elevation, z: ep.pt[1], angle });
       }
