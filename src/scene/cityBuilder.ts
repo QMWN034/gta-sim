@@ -1,8 +1,15 @@
 import * as THREE from 'three';
 import type { BakedBuilding, BakedRoad, RoadCorridor } from '@/sim/mapLoader';
-import type { WallSegment, TurnFillet } from '@/sim/roadNetwork';
+import type { BoundaryLock, TurnFillet, WallSegment } from '@/sim/roadNetwork';
 
-function makeRoadTexture(isHighway: boolean, lanes: number): THREE.CanvasTexture {
+const roadTexCache = new Map<string, THREE.CanvasTexture>();
+
+function makeRoadTexture(isHighway: boolean, lanes: number, oneway?: boolean): THREE.CanvasTexture {
+  const safeLanes = Math.max(1, Math.min(6, Math.round(lanes || (isHighway ? 3 : 4))));
+  const key = `${isHighway ? 'H' : 'S'}:${safeLanes}:${oneway ? 1 : 0}`;
+  const cached = roadTexCache.get(key);
+  if (cached) return cached;
+
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 512;
@@ -11,22 +18,21 @@ function makeRoadTexture(isHighway: boolean, lanes: number): THREE.CanvasTexture
   ctx.fillStyle = isHighway ? '#232933' : '#1e242d';
   ctx.fillRect(0, 0, 256, 512);
 
-  // Subtle edge lines (toned down so they don't bloom into neon ribbons)
-  ctx.fillStyle = isHighway ? '#ca9a1c' : '#64748b';
-  ctx.fillRect(8, 0, 4, 512);
-  ctx.fillRect(244, 0, 4, 512);
+  // Edge markings
+  ctx.fillStyle = isHighway ? '#d4a017' : '#64748b';
+  ctx.fillRect(7, 0, 4, 512);
+  ctx.fillRect(245, 0, 4, 512);
 
-  if (!isHighway) {
-    ctx.fillStyle = '#c88a1e';
+  if (!isHighway && !oneway && safeLanes >= 2) {
+    ctx.fillStyle = '#d99b26';
     ctx.fillRect(124, 0, 2, 512);
     ctx.fillRect(130, 0, 2, 512);
   }
 
   ctx.fillStyle = '#cbd5e1';
-  const count = Math.max(2, Math.min(4, lanes));
-  for (let i = 1; i < count; i++) {
-    const x = Math.round((256 / count) * i);
-    if (!isHighway && Math.abs(x - 128) < 14) continue;
+  for (let i = 1; i < safeLanes; i++) {
+    const x = Math.round((256 / safeLanes) * i);
+    if (!isHighway && !oneway && Math.abs(x - 128) < 12) continue;
     for (let y = 0; y < 512; y += 64) {
       ctx.fillRect(x - 2, y + 14, 3, 28);
     }
@@ -38,6 +44,7 @@ function makeRoadTexture(isHighway: boolean, lanes: number): THREE.CanvasTexture
   tex.repeat.set(1, 1);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  roadTexCache.set(key, tex);
   return tex;
 }
 
@@ -67,10 +74,32 @@ function makeFacadeTexture(baseHex: string, windowHex: string, mullionHex: strin
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  // ExtrudeGeometry uses world-unit UVs; keep repeat tiny so windows stay crisp
   tex.repeat.set(0.045, 0.045);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  return tex;
+}
+
+function makeHighwaySignTexture(label: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f5132';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 496, 112);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 256, 66);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -80,30 +109,40 @@ export function buildCityMeshes(params: {
   walls: WallSegment[];
   turnFillets: TurnFillet[];
   intersections: Array<{ x: number; z: number; y: number }>;
+  boundaryLocks?: BoundaryLock[];
   buildings: BakedBuilding[];
 }) {
   const group = new THREE.Group();
 
-  const streetMat = new THREE.MeshStandardMaterial({
-    map: makeRoadTexture(false, 4),
-    roughness: 0.9,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-  const highwayMat = new THREE.MeshStandardMaterial({
-    map: makeRoadTexture(true, 3),
-    roughness: 0.85,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-
-  // Ground grass & park aprons slightly above base plane so they aren't swallowed
+  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#6b7280', roughness: 0.92, metalness: 0.05 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: '#525866', roughness: 0.92, metalness: 0.08 });
   const grassMat = new THREE.MeshStandardMaterial({ color: '#2f5d42', roughness: 0.95 });
   const sidewalkMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+
+  const roadMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const getRoadMat = (isHighway: boolean, lanes: number, oneway?: boolean) => {
+    const safeLanes = Math.max(1, Math.min(6, Math.round(lanes || (isHighway ? 3 : 4))));
+    const key = `${isHighway ? 'H' : 'S'}:${safeLanes}:${oneway ? 1 : 0}`;
+    const existing = roadMatCache.get(key);
+    if (existing) return existing;
+    const mat = new THREE.MeshStandardMaterial({
+      map: makeRoadTexture(isHighway, safeLanes, oneway),
+      roughness: isHighway ? 0.85 : 0.9,
+      metalness: isHighway ? 0.08 : 0.05,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: isHighway ? -2 : -1,
+    });
+    roadMatCache.set(key, mat);
+    return mat;
+  };
+
+  const signLabels = ['GARDINER EXPWY E', 'LAKE SHORE BLVD', 'SPADINA / YORK', 'GARDINER EXPWY W'];
+  const signMats = signLabels.map(
+    (lbl) => new THREE.MeshBasicMaterial({ map: makeHighwaySignTexture(lbl), side: THREE.DoubleSide })
+  );
+
+  let signCount = 0;
 
   for (const r of params.roads) {
     const pts = r.points;
@@ -111,7 +150,12 @@ export function buildCityMeshes(params: {
 
     const isRamp = r.type.endsWith('_link');
     const isHighway = r.elevation > 2 || isRamp;
-    const halfW = isHighway ? (isRamp ? 5.8 : 10.5) : Math.max(4.8, (r.width || 10) * 0.56);
+    const lanes = r.lanes || (isHighway ? 3 : 4);
+    const halfW = isHighway ? (isRamp ? 5.8 : 10.5) : Math.max(4.5, (r.width || lanes * 3.4) * 0.54);
+
+    const segCorridors = params.corridors.filter(
+      (c) => c.isRamp === isRamp && Math.hypot(c.ax - pts[0][0], c.az - pts[0][1]) < 160
+    );
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -130,13 +174,55 @@ export function buildCityMeshes(params: {
 
       if (i > 0) vCoord += Math.hypot(x - prev[0], z - prev[1]) / 28;
 
-      const y = r.elevation;
+      let y = r.elevation;
+      if (isRamp && segCorridors.length > 0) {
+        let best = segCorridors[0];
+        let bestD = Infinity;
+        for (const c of segCorridors) {
+          const d = Math.hypot(x - c.ax, z - c.az);
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        y = best.yStart;
+      }
+
       positions.push(x - nx, y, z - nz, x + nx, y, z + nz);
       uvs.push(0, vCoord, 1, vCoord);
 
       if (i < pts.length - 1) {
         const b = i * 2;
         indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+
+        // 3D concrete under-slab + piers under elevated Gardiner segments
+        if (isHighway && y > 2.5 && i % 2 === 0) {
+          const mx = (x + next[0]) * 0.5;
+          const mz = (z + next[1]) * 0.5;
+          const segLen = Math.max(4, Math.hypot(next[0] - x, next[1] - z));
+          const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.04, 1.35, segLen), concreteDeckMat);
+          slab.position.set(mx, y - 0.72, mz);
+          slab.rotation.y = Math.atan2(next[0] - x, next[1] - z);
+          group.add(slab);
+
+          if (i % 4 === 0 && y > 5) {
+            const pierH = Math.max(2, y - 1.35);
+            const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, pierH, 8), pillarMat);
+            pier.position.set(mx, pierH * 0.5, mz);
+            group.add(pier);
+          }
+
+          if (!isRamp && signCount < 16 && i % 10 === 0) {
+            const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.35, 0.35), pillarMat);
+            gantry.position.set(mx, y + 6.2, mz);
+            gantry.rotation.y = Math.atan2(next[0] - x, next[1] - z);
+            const board = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 2.1), signMats[signCount % signMats.length]);
+            board.position.set(mx, y + 6.2, mz);
+            board.rotation.y = Math.atan2(next[0] - x, next[1] - z);
+            group.add(gantry, board);
+            signCount++;
+          }
+        }
       }
     }
 
@@ -145,17 +231,43 @@ export function buildCityMeshes(params: {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(geo, isHighway ? highwayMat : streetMat));
+    group.add(new THREE.Mesh(geo, getRoadMat(isHighway, lanes, r.oneway)));
   }
 
-  // Intersection pads so crossings don't z-fight
+  // Intersection pads
   for (const n of params.intersections) {
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), streetMat);
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), getRoadMat(false, 4, false));
     pad.position.set(n.x, n.y + 0.06, n.z);
     group.add(pad);
   }
 
-  // Barrier walls (only where actually on elevated segments)
+  // Floating lock indicators at dead-end boundaries
+  const lockRingMat = new THREE.MeshStandardMaterial({
+    color: '#ef4444',
+    emissive: new THREE.Color('#dc2626'),
+    emissiveIntensity: 0.7,
+    roughness: 0.35,
+  });
+  const lockBodyMat = new THREE.MeshStandardMaterial({
+    color: '#f59e0b',
+    emissive: new THREE.Color('#d97706'),
+    emissiveIntensity: 0.5,
+    metalness: 0.6,
+    roughness: 0.3,
+  });
+  for (const lock of params.boundaryLocks ?? []) {
+    const lockGroup = new THREE.Group();
+    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.22, 10, 20, Math.PI), lockRingMat);
+    shackle.position.y = 0.7;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.9, 0.8), lockBodyMat);
+    body.position.y = -0.15;
+    lockGroup.add(shackle, body);
+    lockGroup.position.set(lock.x, lock.y + 3.4, lock.z);
+    lockGroup.rotation.y = lock.angle;
+    group.add(lockGroup);
+  }
+
+  // Barrier walls
   const wallMat = new THREE.MeshStandardMaterial({ color: '#7c8796', roughness: 0.8 });
   for (const w of params.walls) {
     const len = Math.hypot(w.bx - w.ax, w.bz - w.az);
@@ -191,12 +303,12 @@ export function buildCityMeshes(params: {
     }
   }
 
-  // Distinct Toronto architectural facades with world-scaled window grids
+  // Facade-textured buildings
   const facadeDefs = [
-    { base: '#273849', win: '#93c5fd', mullion: '#111827' }, // glass tower
-    { base: '#4a433d', win: '#fde68a', mullion: '#1f2937' }, // limestone/brick mid-rise
-    { base: '#334155', win: '#bae6fd', mullion: '#0f172a' }, // steel & curtain wall
-    { base: '#3f3f46', win: '#fcd34d', mullion: '#18181b' }, // concrete commercial
+    { base: '#273849', win: '#93c5fd', mullion: '#111827' },
+    { base: '#4a433d', win: '#fde68a', mullion: '#1f2937' },
+    { base: '#334155', win: '#bae6fd', mullion: '#0f172a' },
+    { base: '#3f3f46', win: '#fcd34d', mullion: '#18181b' },
   ];
 
   const facadeMats = facadeDefs.map((d) => {
@@ -217,6 +329,16 @@ export function buildCityMeshes(params: {
   const parkSkirt = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), grassMat);
   parkSkirt.position.set(0, 0.05, 0);
   group.add(parkSkirt);
+
+  // Subtle Toronto CN Tower silhouette landmark
+  const spireMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.7, roughness: 0.3 });
+  const cnBase = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 9.5, 190, 12), spireMat);
+  cnBase.position.set(-140, 95, 160);
+  const cnPod = new THREE.Mesh(new THREE.CylinderGeometry(13, 8, 22, 16), spireMat);
+  cnPod.position.set(-140, 192, 160);
+  const cnNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 2.2, 75, 8), spireMat);
+  cnNeedle.position.set(-140, 238, 160);
+  group.add(cnBase, cnPod, cnNeedle);
 
   params.buildings.forEach((bldg, idx) => {
     const fp = bldg.footprint || bldg.pts;

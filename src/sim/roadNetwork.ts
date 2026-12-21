@@ -14,12 +14,20 @@ export interface TurnFillet {
   radius: number;
 }
 
+export interface BoundaryLock {
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+}
+
 export interface CleanRoadResult {
   roads: BakedRoad[];
   corridors: RoadCorridor[];
   walls: WallSegment[];
   turnFillets: TurnFillet[];
   intersections: Array<{ x: number; z: number; y: number }>;
+  boundaryLocks: BoundaryLock[];
 }
 
 function polylineLength(pts: [number, number][]): number {
@@ -31,14 +39,29 @@ function polylineLength(pts: [number, number][]): number {
 }
 
 export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
-  const elevatedAnchors: [number, number][] = [];
+  const elevatedAnchors: Array<{ x: number; z: number; y: number }> = [];
   for (const r of rawRoads) {
-    if (r.elevation > 2 && r.points.length >= 2) {
-      elevatedAnchors.push(r.points[0], r.points[r.points.length - 1]);
+    if (r.elevation > 2 && !r.type.endsWith('_link') && r.points.length >= 2) {
+      for (const [x, z] of r.points) {
+        elevatedAnchors.push({ x, z, y: r.elevation });
+      }
     }
   }
 
-  // 1. Prune ghost ramps: keep only real long ramps that actually bridge ground -> deck
+  const distToDeck = (x: number, z: number) => {
+    let bestD = Infinity;
+    let bestY = 11.5;
+    for (const a of elevatedAnchors) {
+      const d = Math.hypot(x - a.x, z - a.z);
+      if (d < bestD) {
+        bestD = d;
+        bestY = a.y;
+      }
+    }
+    return { dist: bestD, y: bestY };
+  };
+
+  // 1. Keep real Gardiner ramps (>= 32m, at least one end within 85m of deck) & deduplicate parallel ways
   const seenCorridorKeys = new Set<string>();
   const roads: BakedRoad[] = [];
 
@@ -51,13 +74,13 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     if (isLink) {
       const start = r.points[0];
       const end = r.points[r.points.length - 1];
-      const nearStart = elevatedAnchors.some(([ex, ez]) => Math.hypot(start[0] - ex, start[1] - ez) < 40);
-      const nearEnd = elevatedAnchors.some(([ex, ez]) => Math.hypot(end[0] - ex, end[1] - ez) < 40);
-      if (len < 75 || (nearStart && nearEnd) || (!nearStart && !nearEnd)) continue;
+      const dStart = distToDeck(start[0], start[1]).dist;
+      const dEnd = distToDeck(end[0], end[1]).dist;
+      if (len < 32 || Math.min(dStart, dEnd) > 85) continue;
     }
 
     const mid = r.points[Math.floor(r.points.length / 2)];
-    const bucket = r.elevation > 2 ? 36 : 16;
+    const bucket = r.elevation > 2 ? 32 : 16;
     const key = `${r.elevation > 2 ? 'E' : 'G'}:${isLink ? 'L' : 'M'}:${Math.round(mid[0] / bucket)}:${Math.round(mid[1] / bucket)}:${r.oneway ? 1 : 0}`;
     if (seenCorridorKeys.has(key)) continue;
     seenCorridorKeys.add(key);
@@ -65,44 +88,19 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     roads.push(r);
   }
 
-  // 2. Build corridors with matching ramp elevations + collect intersection nodes
+  // 2. Build corridors with smooth ramp slopes tied directly to the nearest Gardiner deck height
   const corridors: RoadCorridor[] = [];
-  const elevatedDeckPts: Array<{ x: number; z: number; y: number }> = [];
-
-  for (const r of roads) {
-    if (r.elevation > 2 && !r.type.endsWith('_link')) {
-      for (let i = 0; i < r.points.length; i++) {
-        elevatedDeckPts.push({ x: r.points[i][0], z: r.points[i][1], y: r.elevation });
-      }
-    }
-  }
-
-  const deckYAt = (x: number, z: number) => {
-    let bestY = 11.5;
-    let bestD = Infinity;
-    for (const p of elevatedDeckPts) {
-      const d = Math.hypot(x - p.x, z - p.z);
-      if (d < bestD) {
-        bestD = d;
-        bestY = p.y;
-      }
-    }
-    return bestD < 160 ? bestY : 11.5;
-  };
 
   for (const r of roads) {
     const isRamp = r.type.endsWith('_link');
     const isElevated = r.elevation > 2 && !isRamp;
-    const halfW = isElevated ? 10.5 : isRamp ? 5.8 : Math.max(4.8, (r.width || 10) * 0.56);
+    const halfW = isElevated ? 10.5 : isRamp ? 5.8 : Math.max(4.5, (r.width || 10) * 0.54);
     const pts = r.points;
-    const endPt = pts[pts.length - 1];
-    const startPt = pts[0];
-    const startElev = elevatedAnchors.some(([ex, ez]) => Math.hypot(startPt[0] - ex, startPt[1] - ez) < 40)
-      ? deckYAt(startPt[0], startPt[1])
-      : 0.6;
-    const endElev = elevatedAnchors.some(([ex, ez]) => Math.hypot(endPt[0] - ex, endPt[1] - ez) < 40)
-      ? deckYAt(endPt[0], endPt[1])
-      : 0.6;
+
+    const d0 = distToDeck(pts[0][0], pts[0][1]);
+    const d1 = distToDeck(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    const startElev = isRamp ? (d0.dist <= d1.dist ? d0.y : 0.6) : r.elevation;
+    const endElev = isRamp ? (d1.dist < d0.dist ? d1.y : 0.6) : r.elevation;
 
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, az] = pts[i];
@@ -130,11 +128,11 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     }
   }
 
-  // 3. Spaced Gardiner walls (only outside ramps & merges)
+  // 3. Spaced Gardiner walls (skipping ramp merge zones)
   const walls: WallSegment[] = [];
   for (let i = 0; i < corridors.length && walls.length < 320; i++) {
     const c = corridors[i];
-    if (!c.isElevated || i % 9 !== 0) continue;
+    if (!c.isElevated || i % 8 !== 0) continue;
     const dx = c.bx - c.ax;
     const dz = c.bz - c.az;
     const len = Math.hypot(dx, dz);
@@ -150,7 +148,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
       const wx = (c.ax + c.bx) * 0.5 + px * side * (c.halfW - 0.35);
       const wz = (c.az + c.bz) * 0.5 + pz * side * (c.halfW - 0.35);
       const nearRamp = corridors.some(
-        (other) => other.isRamp && Math.hypot(wx - other.ax, wz - other.az) < 26
+        (other) => other.isRamp && Math.hypot(wx - other.ax, wz - other.az) < 28
       );
       if (!nearRamp) {
         walls.push({ ax: wx - ux * halfLen, az: wz - uz * halfLen, bx: wx + ux * halfLen, bz: wz + uz * halfLen, y: wy });
@@ -178,5 +176,26 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     }
   }
 
-  return { roads, corridors, walls, turnFillets, intersections };
+  // 5. Dead-end boundary locks where a road corridor terminates with no continuing segment
+  const boundaryLocks: BoundaryLock[] = [];
+  for (const r of roads) {
+    if (r.type.endsWith('_link')) continue;
+    const pts = r.points;
+    const endpoints: Array<{ pt: [number, number]; dirFrom: [number, number] }> = [
+      { pt: pts[0], dirFrom: pts[1] },
+      { pt: pts[pts.length - 1], dirFrom: pts[pts.length - 2] },
+    ];
+    for (const ep of endpoints) {
+      const connected = roads.some((other) => {
+        if (other === r) return false;
+        return other.points.some(([ox, oz]) => Math.hypot(ox - ep.pt[0], oz - ep.pt[1]) < 16);
+      });
+      if (!connected && boundaryLocks.length < 85) {
+        const angle = Math.atan2(ep.dirFrom[0] - ep.pt[0], ep.dirFrom[1] - ep.pt[1]);
+        boundaryLocks.push({ x: ep.pt[0], y: r.elevation, z: ep.pt[1], angle });
+      }
+    }
+  }
+
+  return { roads, corridors, walls, turnFillets, intersections, boundaryLocks };
 }
