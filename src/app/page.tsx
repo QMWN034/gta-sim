@@ -227,6 +227,7 @@ export default function Home() {
     let constructionZones: ConstructionZone[] = [];
     let playerVy = 0;
     let potholeCooldown = 0;
+    let cruiseControl = false;
     let facadeMats: THREE.MeshStandardMaterial[] = [];
     let assetPack: LoadedAssetPack | null = null;
     const peds: PedActor[] = [];
@@ -251,6 +252,7 @@ export default function Home() {
           boundaryLocks: clean.boundaryLocks,
           potholes,
           constructionZones,
+          piers: clean.piers,
           rampRibbons: clean.rampRibbons,
           buildings: safeBuildings,
         });
@@ -606,6 +608,10 @@ export default function Home() {
 
         carX = nextX;
         carZ = nextZ;
+        if (cruiseControl && modeRef.current === 'driving') {
+          const limitSpeed = 13.8; // ~50 km/h limit-safe
+          speed += (limitSpeed - speed) * Math.min(1, dt * 4);
+        }
         carAnchor.position.set(carX, carY, carZ);
         carAnchor.rotation.set(carPitch, carYaw, 0, 'YXZ');
         carRig.setSteer(steerAngle);
