@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { clampToCorridors, loadBakedMap, type RoadCorridor } from '@/sim/mapLoader';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -576,6 +577,7 @@ function SpeedometerCluster({
 
 export default function Home() {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const turnFilletsRef = useRef<Array<{ x: number; z: number; radius: number }>>([]);
   const radarRef = useRef<HTMLCanvasElement | null>(null);
   const [entered, setEntered] = useState(false);
   const [hud, setHud] = useState({
@@ -818,7 +820,9 @@ export default function Home() {
 
         // Build filled sidewalk + grass blocks along major corridors
         const seenRoadKeys = new Set<string>();
-        const cleanRoads = data.roads.filter((r) => {
+        const network = sanitizeRoadNetwork(data.roads);
+        turnFilletsRef.current = network.turnFillets;
+        const cleanRoads = network.roads.filter((r) => {
           if (r.points.length < 2) return false;
           if (['service', 'unclassified', 'footway', 'cycleway', 'runway', 'taxiway'].includes(r.type)) {
             return false;
@@ -1342,7 +1346,11 @@ export default function Home() {
       }
 
       if (typeof roadSamples !== "undefined" && roadSamples.length > 0) {
+        const nearCorner = turnFilletsRef.current.some((f: { x: number; z: number; radius: number }) => Math.hypot(nextX - f.x, nextZ - f.z) < f.radius);
         const snapped = clampToCorridors(nextX, nextZ, currentY, roadSamples as unknown as RoadCorridor[]);
+        if (snapped && nearCorner && snapped.clamped && !snapped.seg.isElevated) {
+          snapped.clamped = false;
+        }
         if (snapped) {
           nextX = snapped.x;
           nextZ = snapped.z;
