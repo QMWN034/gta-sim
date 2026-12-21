@@ -8,6 +8,7 @@ import { PLAYER_VEHICLES, TIME_PRESETS, TimeOfDay, VehicleId } from '@/sim/vehic
 import { buildDetailedVehicle } from '@/scene/vehiclesMesh';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
 import { buildCityMeshes } from '@/scene/cityBuilder';
+import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
 import { SimControlsHud } from '@/components/SimControlsHud';
 
 export default function Home() {
@@ -86,6 +87,7 @@ export default function Home() {
 
     let corridors: RoadCorridor[] = [];
     let facadeMats: THREE.MeshStandardMaterial[] = [];
+    let assetPack: LoadedAssetPack | null = null;
     const npcs: Array<{ mesh: THREE.Group; pts: [number, number][]; seg: number; t: number; speed: number; y: number }> = [];
 
     loadBakedMap('/maps/downtown-core.json')
@@ -106,6 +108,21 @@ export default function Home() {
         });
         facadeMats = city.facadeMats;
         scene.add(city.group);
+        loadAssetPack("/models/manifest.json").then((pack) => {
+          if (disposed) {
+            pack.dispose();
+            return;
+          }
+          assetPack = pack;
+          scene.add(pack.group);
+          if (pack.hideProceduralBuildings) {
+            city.group.children.forEach((child) => {
+              if (child instanceof THREE.Mesh && child.geometry instanceof THREE.ExtrudeGeometry) {
+                child.visible = false;
+              }
+            });
+          }
+        });
 
         for (const r of clean.roads) {
           const pts = r.points;
@@ -269,6 +286,7 @@ export default function Home() {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('resize', onResize);
+      assetPack?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
