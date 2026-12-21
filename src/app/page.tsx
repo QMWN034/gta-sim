@@ -7,34 +7,8 @@ import { sanitizeRoadNetwork, type TurnFillet } from '@/sim/roadNetwork';
 import { PLAYER_VEHICLES, TIME_PRESETS, TimeOfDay, VehicleId } from '@/sim/vehicles';
 import { buildDetailedVehicle } from '@/scene/vehiclesMesh';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
+import { buildCityMeshes } from '@/scene/cityBuilder';
 import { SimControlsHud } from '@/components/SimControlsHud';
-
-function makeLaneTexture(isHighway: boolean) {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = isHighway ? '#252c37' : '#202630';
-  ctx.fillRect(0, 0, 256, 512);
-  ctx.fillStyle = isHighway ? '#facc15' : '#94a3b8';
-  ctx.fillRect(8, 0, 5, 512);
-  ctx.fillRect(243, 0, 5, 512);
-  if (!isHighway) {
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(124, 0, 3, 512);
-    ctx.fillRect(130, 0, 3, 512);
-  }
-  ctx.fillStyle = '#f8fafc';
-  for (const x of [66, 190]) {
-    for (let y = 0; y < 512; y += 64) ctx.fillRect(x, y + 10, 4, 34);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 10);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 export default function Home() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -78,14 +52,15 @@ export default function Home() {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(renderer.domElement);
 
+    const hemiLight = new THREE.HemisphereLight('#cbd5e1', '#1e293b', 0.9);
     const ambient = new THREE.AmbientLight('#cbd5e1', initPreset.ambientIntensity);
     const sun = new THREE.DirectionalLight(initPreset.sunColor, initPreset.sunIntensity);
     sun.position.set(...initPreset.sunPos);
-    scene.add(ambient, sun);
+    scene.add(hemiLight, ambient, sun);
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(5200, 5200).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#1f2d27', roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ color: '#1b2622', roughness: 0.95 })
     );
     ground.position.y = -0.2;
     scene.add(ground);
@@ -110,16 +85,8 @@ export default function Home() {
     carAnchor.add(playerRig.root);
 
     let corridors: RoadCorridor[] = [];
+    let facadeMats: THREE.MeshStandardMaterial[] = [];
     const npcs: Array<{ mesh: THREE.Group; pts: [number, number][]; seg: number; t: number; speed: number; y: number }> = [];
-
-    const streetMat = new THREE.MeshStandardMaterial({ map: makeLaneTexture(false), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
-    const highwayMat = new THREE.MeshStandardMaterial({ map: makeLaneTexture(true), roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
-    const roadMat = streetMat;
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.78 });
-    const curbMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
-    const bldgMats = ['#3b526b', '#5c5346', '#2f4858', '#4a5568', '#6b4f3b'].map(
-      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.25 })
-    );
 
     loadBakedMap('/maps/downtown-core.json')
       .then((data) => {
@@ -129,36 +96,18 @@ export default function Home() {
         corridors = clean.corridors;
         turnFilletsRef.current = clean.turnFillets;
 
-        // Road ribbons
+        const city = buildCityMeshes({
+          roads: clean.roads,
+          corridors: clean.corridors,
+          walls: clean.walls,
+          turnFillets: clean.turnFillets,
+          buildings: data.buildings,
+        });
+        facadeMats = city.facadeMats;
+        scene.add(city.group);
+
         for (const r of clean.roads) {
           const pts = r.points;
-          const halfW = r.elevation > 2 ? 10.5 : r.type.endsWith('_link') ? 5.6 : Math.max(4.8, (r.width || 10) * 0.56);
-          const pos: number[] = [];
-          const idx: number[] = [];
-
-          for (let i = 0; i < pts.length; i++) {
-            const [x, z] = pts[i];
-            const prev = pts[Math.max(0, i - 1)];
-            const next = pts[Math.min(pts.length - 1, i + 1)];
-            const dx = next[0] - prev[0];
-            const dz = next[1] - prev[1];
-            const len = Math.hypot(dx, dz) || 1;
-            const nx = (-dz / len) * halfW;
-            const nz = (dx / len) * halfW;
-            const y = r.type.endsWith('_link') ? Math.max(0.6, (i / (pts.length - 1)) * 11.5) : r.elevation;
-            pos.push(x - nx, y, z - nz, x + nx, y, z + nz);
-            if (i < pts.length - 1) {
-              const b = i * 2;
-              idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-            }
-          }
-
-          const geo = new THREE.BufferGeometry();
-          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-          geo.setIndex(idx);
-          geo.computeVertexNormals();
-          scene.add(new THREE.Mesh(geo, r.elevation > 2 ? highwayMat : streetMat));
-
           if (pts.length >= 3 && npcs.length < 220) {
             const spec = PLAYER_VEHICLES[npcs.length % 2 === 0 ? 'sedan' : 'suv'];
             const rig = buildDetailedVehicle(spec, npcs.length % 27 === 0);
@@ -173,46 +122,8 @@ export default function Home() {
             });
           }
         }
-
-        // Spaced Gardiner barrier walls
-        for (const w of clean.walls) {
-          const len = Math.hypot(w.bx - w.ax, w.bz - w.az);
-          if (len < 2) continue;
-          const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.5, len), wallMat);
-          mesh.position.set((w.ax + w.bx) * 0.5, w.y + 0.75, (w.az + w.bz) * 0.5);
-          mesh.rotation.y = Math.atan2(w.bx - w.ax, w.bz - w.az);
-          scene.add(mesh);
-        }
-
-        // Curved right-turn fillet aprons
-        for (const f of clean.turnFillets) {
-          const pad = new THREE.Mesh(new THREE.CylinderGeometry(f.radius * 0.65, f.radius * 0.72, 0.22, 14), curbMat);
-          pad.position.set(f.x, 0.52, f.z);
-          scene.add(pad);
-        }
-
-        // Buildings
-        data.buildings.forEach((bldg, i) => {
-          const fp = bldg.footprint || bldg.pts;
-          if (!fp || fp.length < 3) return;
-          try {
-            const shape = new THREE.Shape();
-            fp.forEach(([x, z], k) => {
-              if (k === 0) shape.moveTo(x, -z);
-              else shape.lineTo(x, -z);
-            });
-            const h = Math.min(200, Math.max(10, bldg.height || 24));
-            const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
-            geo.rotateX(-Math.PI / 2);
-            scene.add(new THREE.Mesh(geo, bldgMats[i % bldgMats.length]));
-          } catch {
-            // Skip malformed footprint
-          }
-        });
       })
-      .catch(() => {
-        // Keep scene live even if map JSON fails to load
-      });
+      .catch(() => {});
 
     const keys = new Set<string>();
     const onDown = (e: KeyboardEvent) => {
@@ -268,6 +179,9 @@ export default function Home() {
       ambient.intensity += (preset.ambientIntensity - ambient.intensity) * 0.08;
       headL.intensity = preset.headlightIntensity;
       headR.intensity = preset.headlightIntensity;
+      for (const m of facadeMats) {
+        m.emissiveIntensity += (preset.windowGlow - m.emissiveIntensity) * 0.08;
+      }
       district.update(timeRef.current, now * 0.001);
 
       const spec = PLAYER_VEHICLES[activeVeh];
