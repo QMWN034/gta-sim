@@ -38,10 +38,17 @@ export interface ConstructionZone {
   hasExcavator: boolean;
 }
 
+export interface RampRibbon {
+  name: string;
+  points: Array<[number, number, number]>; // [x, y, z] continuous smooth slope
+  halfW: number;
+}
+
 export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
   const roads: BakedRoad[] = [];
   const corridors: RoadCorridor[] = [];
   const groundCorridors: RoadCorridor[] = [];
+  const rampRibbons: RampRibbon[] = [];
 
   for (const r of rawRoads) {
     const rType = r.type ?? '';
@@ -150,7 +157,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
-  // 6 long, clearly visible on/off ramps connecting Gardiner (y=9.5) to Lake Shore / York / Spadina / Jarvis (y=0.6)
+  // 6 smooth, continuous on/off ramps (no stair-stepped slab boxes)
   const rampSpecs = [
     { deck: wbPts, startIdx: 8, dir: 1, zOffset: -24, label: 'Spadina Off-Ramp' },
     { deck: ebPts, startIdx: 12, dir: -1, zOffset: 24, label: 'Spadina On-Ramp' },
@@ -166,18 +173,22 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     if (!basePt) continue;
     rampMergeZones.push({ x: basePt[0], z: basePt[1] });
 
-    const steps = 16;
-    const rampSpanX = 118 * spec.dir;
-    const rampPts: [number, number][] = [];
+    const steps = 28;
+    const rampSpanX = 132 * spec.dir;
+    const rampPts2D: [number, number][] = [];
+    const rampPts3D: Array<[number, number, number]> = [];
 
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const smooth = t * t * (3 - 2 * t);
       const rx = basePt[0] + rampSpanX * t;
       const rz = basePt[1] + spec.zOffset * smooth;
-      rampPts.push([rx, rz]);
+      const ry = deckY + smooth * (0.6 - deckY);
+      rampPts2D.push([rx, rz]);
+      rampPts3D.push([rx, ry, rz]);
     }
 
+    rampRibbons.push({ name: spec.label, points: rampPts3D, halfW: 5.2 });
     roads.push({
       id: ++rampId,
       name: spec.label,
@@ -186,22 +197,17 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       oneway: true,
       width: 10.4,
       elevation: 5.0,
-      points: rampPts,
+      points: rampPts2D,
     });
 
     for (let s = 0; s < steps; s++) {
-      const t0 = s / steps;
-      const t1 = (s + 1) / steps;
-      const smooth0 = t0 * t0 * (3 - 2 * t0);
-      const smooth1 = t1 * t1 * (3 - 2 * t1);
-      const y0 = deckY + smooth0 * (0.6 - deckY);
-      const y1 = deckY + smooth1 * (0.6 - deckY);
-
+      const [, y0] = rampPts3D[s];
+      const [, y1] = rampPts3D[s + 1];
       corridors.push({
-        ax: rampPts[s][0],
-        az: rampPts[s][1],
-        bx: rampPts[s + 1][0],
-        bz: rampPts[s + 1][1],
+        ax: rampPts3D[s][0],
+        az: rampPts3D[s][2],
+        bx: rampPts3D[s + 1][0],
+        bz: rampPts3D[s + 1][2],
         yStart: y0,
         yEnd: y1,
         halfW: 5.2,
@@ -212,23 +218,6 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
         isElevated: false,
         isRamp: true,
       });
-
-      // Concrete side walls on elevated ramp sections
-      const dx = rampPts[s + 1][0] - rampPts[s][0];
-      const dz = rampPts[s + 1][1] - rampPts[s][1];
-      const len = Math.hypot(dx, dz) || 1;
-      const px = -dz / len;
-      const pz = dx / len;
-      for (const side of [-1, 1] as const) {
-        const off = side * 5.0;
-        walls.push({
-          ax: rampPts[s][0] + px * off,
-          az: rampPts[s][1] + pz * off,
-          bx: rampPts[s + 1][0] + px * off,
-          bz: rampPts[s + 1][1] + pz * off,
-          y: (y0 + y1) * 0.5,
-        });
-      }
     }
   }
 
@@ -274,11 +263,18 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
-  // Authentic Toronto potholes + active road/condo construction sites along ground avenues
+  // Collision-aware placement for potholes & construction zones (no overlaps)
   const potholes: PotholeSpot[] = [];
   const constructionZones: ConstructionZone[] = [];
+  const occupied: Array<{ x: number; z: number; r: number }> = [];
+  const canPlace = (x: number, z: number, r: number) => {
+    if (rampMergeZones.some((m) => Math.hypot(x - m.x, z - m.z) < 34)) return false;
+    if (occupied.some((o) => Math.hypot(x - o.x, z - o.z) < o.r + r + 3.5)) return false;
+    occupied.push({ x, z, r });
+    return true;
+  };
 
-  for (let i = 4; i < groundCorridors.length; i += 7) {
+  for (let i = 4; i < groundCorridors.length; i += 6) {
     const c = groundCorridors[i];
     const mx = (c.ax + c.bx) * 0.5;
     const mz = (c.az + c.bz) * 0.5;
@@ -290,26 +286,29 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     const px = -dz / len;
     const pz = dx / len;
     const laneShift = ((i % 3) - 1) * (c.halfW * 0.42);
+    const pxPos = mx + px * laneShift;
+    const pzPos = mz + pz * laneShift;
+    const radius = 1.15 + (i % 3) * 0.35;
 
-    if (potholes.length < 65) {
-      potholes.push({
-        x: mx + px * laneShift,
-        z: mz + pz * laneShift,
-        y: 0.61,
-        radius: 1.15 + (i % 3) * 0.35,
-      });
+    if (potholes.length < 75 && canPlace(pxPos, pzPos, radius)) {
+      potholes.push({ x: pxPos, z: pzPos, y: 0.61, radius });
     }
 
-    if (i % 21 === 0 && constructionZones.length < 20 && len > 10) {
-      constructionZones.push({
-        x: mx + px * (c.halfW * 0.55),
-        z: mz + pz * (c.halfW * 0.55),
-        y: 0.6,
-        angle: Math.atan2(dx, dz),
-        length: Math.min(26, Math.max(14, len * 0.75)),
-        hasCrane: constructionZones.length % 3 === 0,
-        hasExcavator: constructionZones.length % 2 === 0,
-      });
+    if (i % 18 === 0 && constructionZones.length < 22 && len > 10) {
+      const czX = mx + px * (c.halfW * 0.58);
+      const czZ = mz + pz * (c.halfW * 0.58);
+      const length = Math.min(26, Math.max(14, len * 0.75));
+      if (canPlace(czX, czZ, length * 0.55)) {
+        constructionZones.push({
+          x: czX,
+          z: czZ,
+          y: 0.6,
+          angle: Math.atan2(dx, dz),
+          length,
+          hasCrane: constructionZones.length % 3 === 0,
+          hasExcavator: constructionZones.length % 2 === 0,
+        });
+      }
     }
   }
 
@@ -323,5 +322,6 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     boundaryLocks,
     potholes,
     constructionZones,
+    rampRibbons,
   };
 }

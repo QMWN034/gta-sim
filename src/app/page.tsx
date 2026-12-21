@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { clampToCorridors, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
-import type { ConstructionZone, PotholeSpot } from '@/sim/roadNetwork';
+import type { ConstructionZone, PotholeSpot, RampRibbon } from '@/sim/roadNetwork';
 import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { buildCityMeshes } from '@/scene/cityBuilder';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
@@ -251,6 +251,7 @@ export default function Home() {
           boundaryLocks: clean.boundaryLocks,
           potholes,
           constructionZones,
+          rampRibbons: clean.rampRibbons,
           buildings: safeBuildings,
         });
         facadeMats = city.facadeMats;

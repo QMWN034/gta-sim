@@ -12,7 +12,7 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   const group = new THREE.Group();
   const windowMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // Lake Ontario waterfront south of Queens Quay (z > 195)
+  // Lake Ontario waterfront south of Queens Quay
   const waterMat = new THREE.MeshStandardMaterial({
     color: '#0c4a6e',
     roughness: 0.22,
@@ -22,7 +22,7 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   waterMesh.position.set(0, -0.25, 645);
   group.add(waterMesh);
 
-  // Harbourfront concrete seawall & wooden boardwalk pier
+  // Harbourfront seawall & boardwalk piers
   const seawall = new THREE.Mesh(
     new THREE.BoxGeometry(2600, 1.4, 8),
     new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 })
@@ -39,7 +39,7 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
     group.add(pier);
   }
 
-  // Iconic Toronto CN Tower (Bremner & Front)
+  // CN Tower
   const cnGroup = new THREE.Group();
   const concreteMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.55, metalness: 0.15 });
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 11.5, 215, 18), concreteMat);
@@ -60,7 +60,7 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   cnGroup.position.set(-145, 0, 105);
   group.add(cnGroup);
 
-  // Rogers Centre (SkyDome) white dome west of CN Tower
+  // Rogers Centre dome
   const domeBase = new THREE.Mesh(
     new THREE.CylinderGeometry(44, 46, 18, 28),
     new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.7 })
@@ -73,7 +73,7 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   domeRoof.position.set(-215, 17, 108);
   group.add(domeBase, domeRoof);
 
-  // Scotiabank Arena (Bay & Lake Shore)
+  // Scotiabank Arena
   const arena = new THREE.Mesh(
     new THREE.CylinderGeometry(34, 36, 24, 24),
     new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.5, metalness: 0.45 })
@@ -86,12 +86,61 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   arenaRoof.position.set(58, 26, 112);
   group.add(arena, arenaRoof);
 
-  // Financial District Hero Towers (First Canadian Place, Scotia Plaza, TD Centre)
+  // Gooderham Flatiron Building (wedge prism)
+  const flatironShape = new THREE.Shape();
+  flatironShape.moveTo(0, 0);
+  flatironShape.lineTo(24, 6);
+  flatironShape.lineTo(8, 28);
+  flatironShape.closePath();
+  const flatironGeo = new THREE.ExtrudeGeometry(flatironShape, { depth: 34, bevelEnabled: false });
+  flatironGeo.rotateX(-Math.PI / 2);
+  const flatiron = new THREE.Mesh(
+    flatironGeo,
+    new THREE.MeshStandardMaterial({ color: '#8b3a2b', roughness: 0.78 })
+  );
+  flatiron.position.set(145, 0.6, -25);
+  group.add(flatiron);
+
+  // ROM Lee-Chin Crystal shards
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: '#93c5fd',
+    roughness: 0.18,
+    metalness: 0.75,
+    transparent: true,
+    opacity: 0.86,
+  });
+  for (const [ox, oz, rotZ, h] of [
+    [-195, -135, 0.25, 28],
+    [-182, -128, -0.32, 34],
+    [-189, -143, 0.12, 24],
+  ] as const) {
+    const shard = new THREE.Mesh(new THREE.ConeGeometry(8.5, h, 4), crystalMat);
+    shard.position.set(ox, h * 0.45, oz);
+    shard.rotation.z = rotZ;
+    group.add(shard);
+  }
+
+  // Nathan Phillips Square + illuminated TORONTO sign
+  const plaza = new THREE.Mesh(
+    new THREE.BoxGeometry(58, 0.35, 34),
+    new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 })
+  );
+  plaza.position.set(-10, 0.5, -155);
+  const signBacking = new THREE.Mesh(
+    new THREE.BoxGeometry(34, 5.2, 1.4),
+    new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#e0f2fe', emissiveIntensity: 0.45 })
+  );
+  signBacking.position.set(-10, 3.2, -155);
+  windowMaterials.push(signBacking.material as THREE.MeshStandardMaterial);
+  group.add(plaza, signBacking);
+
+  // Financial District Hero Towers
   const heroTowers = [
     { x: -35, z: -65, w: 34, h: 195, color: '#e2e8f0', glow: '#bae6fd' },
     { x: 25, z: -72, w: 30, h: 182, color: '#7f1d1d', glow: '#fed7aa' },
     { x: -82, z: -38, w: 32, h: 168, color: '#0f172a', glow: '#fef08a' },
     { x: 75, z: -45, w: 28, h: 156, color: '#1e3a5f', glow: '#93c5fd' },
+    { x: 122, z: -98, w: 30, h: 174, color: '#cbd5e1', glow: '#e0f2fe' },
   ];
 
   heroTowers.forEach((t) => {

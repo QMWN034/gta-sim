@@ -4,6 +4,7 @@ import type {
   BoundaryLock,
   ConstructionZone,
   PotholeSpot,
+  RampRibbon,
   TurnFillet,
   WallSegment,
 } from '@/sim/roadNetwork';
@@ -14,13 +15,25 @@ function makeRoadTexture(isHighway: boolean, lanes: number, oneway: boolean) {
   c.height = 512;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = isHighway ? '#232933' : '#1b2028';
+  ctx.fillStyle = isHighway ? '#2a303b' : '#242932';
   ctx.fillRect(0, 0, 256, 512);
 
-  // Subtle asphalt grain + tire wear tracks
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 420; i++) {
-    ctx.fillRect((i * 73) % 256, (i * 137) % 512, 2, 2);
+  // Gritty asphalt patches, tar crack repairs & oil wear
+  for (let i = 0; i < 650; i++) {
+    const rx = (i * 73) % 256;
+    const ry = (i * 137) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(5,8,15,0.16)';
+    ctx.fillRect(rx, ry, 3 + (i % 4), 2 + (i % 3));
+  }
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 2;
+  for (let t = 0; t < 10; t++) {
+    const y0 = (t * 53) % 490;
+    ctx.beginPath();
+    ctx.moveTo(16, y0);
+    ctx.lineTo(118, y0 + ((t % 2) ? 14 : -12));
+    ctx.lineTo(240, y0 + 6);
+    ctx.stroke();
   }
 
   // Edge shoulder lines
@@ -35,7 +48,7 @@ function makeRoadTexture(isHighway: boolean, lanes: number, oneway: boolean) {
   }
 
   const divCount = Math.max(1, lanes - 1);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.75)';
   for (let d = 1; d <= divCount; d++) {
     const x = Math.round((256 * d) / (divCount + 1));
     if (!oneway && Math.abs(x - 128) < 12) continue;
@@ -83,6 +96,77 @@ function makeFacadeTexture(baseHex: string, winHex: string, mullionHex: string) 
   return tex;
 }
 
+function buildContinuousRampMesh(
+  ramp: RampRibbon,
+  mat: THREE.Material,
+  wallMat: THREE.Material
+): THREE.Group {
+  const g = new THREE.Group();
+  const pts = ramp.points;
+  if (pts.length < 2) return g;
+
+  const topPos: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
+  const wallPos: number[] = [];
+  const wallIdx: number[] = [];
+  let dist = 0;
+
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y, z] = pts[i];
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = next[0] - prev[0];
+    const dz = next[2] - prev[2];
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / len) * ramp.halfW;
+    const nz = (dx / len) * ramp.halfW;
+    if (i > 0) dist += Math.hypot(x - prev[0], z - prev[2]);
+
+    topPos.push(x - nx, y, z - nz, x + nx, y, z + nz);
+    uvs.push(0, dist * 0.05, 1, dist * 0.05);
+
+    if (i < pts.length - 1) {
+      const b = i * 2;
+      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+
+    // Continuous sloped concrete side walls
+    for (const side of [-1, 1] as const) {
+      const off = side * (ramp.halfW - 0.25);
+      const wx = x + (-dz / len) * off;
+      const wz = z + (dx / len) * off;
+      wallPos.push(wx, y, wz, wx, y + 1.15, wz);
+      if (i < pts.length - 1) {
+        const wb = i * 4 + (side === -1 ? 0 : 2);
+        wallIdx.push(wb, wb + 1, wb + 4, wb + 1, wb + 5, wb + 4);
+      }
+    }
+  }
+
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPos, 3));
+  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  deckGeo.setIndex(idx);
+  deckGeo.computeVertexNormals();
+  g.add(new THREE.Mesh(deckGeo, mat));
+
+  const wGeo = new THREE.BufferGeometry();
+  wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+  wGeo.setIndex(wallIdx);
+  wGeo.computeVertexNormals();
+  const wallMesh = new THREE.Mesh(wGeo, wallMat);
+  wallMesh.material = wallMat.clone();
+  (wallMesh.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+  g.add(wallMesh);
+
+  return g;
+}
+
+export interface CrowdTrafficRig {
+  update: (elapsed: number, dt: number) => void;
+}
+
 export function buildCityMeshes(params: {
   roads: BakedRoad[];
   corridors: RoadCorridor[];
@@ -92,6 +176,7 @@ export function buildCityMeshes(params: {
   boundaryLocks?: BoundaryLock[];
   potholes?: PotholeSpot[];
   constructionZones?: ConstructionZone[];
+  rampRibbons?: RampRibbon[];
   buildings: BakedBuilding[];
 }) {
   const group = new THREE.Group();
@@ -103,8 +188,8 @@ export function buildCityMeshes(params: {
     if (!m) {
       m = new THREE.MeshStandardMaterial({
         map: makeRoadTexture(isHighway, lanes, oneway),
-        roughness: 0.86,
-        metalness: 0.06,
+        roughness: 0.88,
+        metalness: 0.08,
         side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -114,15 +199,15 @@ export function buildCityMeshes(params: {
     return m;
   };
 
-  // Urban concrete/sidewalk base plane instead of empty grass
+  // Urban Toronto sidewalk base
   const sidewalkBase = new THREE.Mesh(
     new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#333a44', roughness: 0.92 })
+    new THREE.MeshStandardMaterial({ color: '#3b424d', roughness: 0.92 })
   );
   sidewalkBase.position.set(0, 0.35, 0);
   group.add(sidewalkBase);
 
-  // Harbourfront & Roundhouse Park green turf patches
+  // Harbourfront & Roundhouse Park turf
   const parkMat = new THREE.MeshStandardMaterial({ color: '#1e4632', roughness: 0.92 });
   for (const [px, pz, pw, pd] of [
     [-160, 132, 95, 48],
@@ -138,15 +223,18 @@ export function buildCityMeshes(params: {
   const pierMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
   const signGantryMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.65, roughness: 0.35 });
   const greenSignMat = new THREE.MeshBasicMaterial({ color: '#065f46' });
+  const curbMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.86 });
 
-  // 1. Road & Gardiner ribbons + concrete under-decks & piers
+  // 1. Ground roads + raised concrete curbs + elevated Gardiner deck
   for (const r of params.roads) {
     const pts = r.points;
     if (!pts || pts.length < 2) continue;
     const rType = r.type ?? '';
     const rElev = r.elevation ?? 0;
     const isRamp = rType.endsWith('_link');
-    const isHighway = rElev > 2 || isRamp;
+    if (isRamp) continue; // Handled smoothly by rampRibbons below
+
+    const isHighway = rElev > 2;
     const lanes = Math.max(2, r.lanes || 2);
     const halfW = (r.width || lanes * 3.8) * 0.5;
 
@@ -166,9 +254,7 @@ export function buildCityMeshes(params: {
       const nz = (dx / len) * halfW;
 
       if (i > 0) distAccum += Math.hypot(x - prev[0], z - prev[1]);
-      const tRamp = i / Math.max(1, pts.length - 1);
-      const smoothRamp = tRamp * tRamp * (3 - 2 * tRamp);
-      const y = isRamp ? 9.5 + smoothRamp * (0.6 - 9.5) : isHighway ? rElev : 0.6;
+      const y = isHighway ? rElev : 0.6;
 
       positions.push(x - nx, y, z - nz, x + nx, y, z + nz);
       uvs.push(0, distAccum * 0.05, 1, distAccum * 0.05);
@@ -179,34 +265,48 @@ export function buildCityMeshes(params: {
 
         const [bx, bz] = pts[i + 1];
         const segLen = Math.hypot(bx - x, bz - z);
-        if (isHighway && y > 1.8 && segLen > 1) {
+        if (segLen > 0.8) {
           const mx = (x + bx) * 0.5;
           const mz = (z + bz) * 0.5;
-          const slabH = isRamp ? 0.8 : 1.35;
-          const slab = new THREE.Mesh(
-            new THREE.BoxGeometry(halfW * (isRamp ? 1.85 : 2.02), slabH, segLen + 0.8),
-            concreteDeckMat
-          );
-          slab.position.set(mx, y - slabH * 0.5 - 0.05, mz);
-          slab.rotation.y = Math.atan2(bx - x, bz - z);
-          group.add(slab);
+          const yaw = Math.atan2(bx - x, bz - z);
+          const ux = -dz / len;
+          const uz = dx / len;
 
-          if (!isRamp && i % 4 === 0 && y > 6.5) {
-            const pierH = Math.max(2, y - 1.35);
-            const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, pierH, 2.2), pierMat);
-            pier.position.set(mx, pierH * 0.5, mz);
-            pier.rotation.y = slab.rotation.y;
-            group.add(pier);
-          }
+          if (!isHighway) {
+            // Raised concrete curbs on both sides of downtown streets
+            for (const side of [-1, 1] as const) {
+              const curb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, segLen + 0.2), curbMat);
+              curb.position.set(mx + ux * side * (halfW + 0.14), 0.68, mz + uz * side * (halfW + 0.14));
+              curb.rotation.y = yaw;
+              group.add(curb);
+            }
+          } else if (y > 1.8) {
+            const slabH = 1.35;
+            const slab = new THREE.Mesh(
+              new THREE.BoxGeometry(halfW * 2.02, slabH, segLen + 0.8),
+              concreteDeckMat
+            );
+            slab.position.set(mx, y - slabH * 0.5 - 0.05, mz);
+            slab.rotation.y = yaw;
+            group.add(slab);
 
-          if (!isRamp && i % 14 === 7) {
-            const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.45, 0.45), signGantryMat);
-            gantry.position.set(mx, y + 6.2, mz);
-            gantry.rotation.y = slab.rotation.y;
-            const board = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.9, 0.18), greenSignMat);
-            board.position.set(mx, y + 6.2, mz);
-            board.rotation.y = slab.rotation.y;
-            group.add(gantry, board);
+            if (i % 4 === 0 && y > 6.5) {
+              const pierH = Math.max(2, y - 1.35);
+              const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, pierH, 2.2), pierMat);
+              pier.position.set(mx, pierH * 0.5, mz);
+              pier.rotation.y = yaw;
+              group.add(pier);
+            }
+
+            if (i % 14 === 7) {
+              const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.45, 0.45), signGantryMat);
+              gantry.position.set(mx, y + 6.2, mz);
+              gantry.rotation.y = yaw;
+              const board = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.9, 0.18), greenSignMat);
+              board.position.set(mx, y + 6.2, mz);
+              board.rotation.y = yaw;
+              group.add(gantry, board);
+            }
           }
         }
       }
@@ -220,8 +320,13 @@ export function buildCityMeshes(params: {
     group.add(new THREE.Mesh(geo, getRoadMat(isHighway, lanes, Boolean(r.oneway))));
   }
 
-  // 2. Concrete barrier walls along Gardiner & ramps
+  // Smooth continuous Gardiner on/off ramps
   const wallMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78 });
+  for (const ramp of params.rampRibbons ?? []) {
+    group.add(buildContinuousRampMesh(ramp, getRoadMat(true, 2, true), wallMat));
+  }
+
+  // 2. Gardiner barrier walls
   for (const w of params.walls) {
     const dx = w.bx - w.ax;
     const dz = w.bz - w.az;
@@ -233,12 +338,12 @@ export function buildCityMeshes(params: {
     group.add(mesh);
   }
 
-  // 3. Intersections with crosswalks, corner traffic signals, streetlamps & street trees
+  // 3. Intersections, crosswalks, manhole covers, streetlamps & trees
   const poleMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.7, roughness: 0.35 });
   const redBulb = new THREE.MeshBasicMaterial({ color: '#ef4444' });
   const greenBulb = new THREE.MeshBasicMaterial({ color: '#22c55e' });
   const padMat = new THREE.MeshStandardMaterial({
-    color: '#1b2028',
+    color: '#242932',
     roughness: 0.92,
     polygonOffset: true,
     polygonOffsetFactor: -3,
@@ -246,13 +351,13 @@ export function buildCityMeshes(params: {
   const stripeMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.95 });
   const leafMat = new THREE.MeshStandardMaterial({ color: '#2d6a4f', roughness: 0.85 });
+  const manholeMat = new THREE.MeshStandardMaterial({ color: '#374151', metalness: 0.85, roughness: 0.4 });
 
   params.intersections.forEach((node, idx) => {
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), padMat);
     pad.position.set(node.x, 0.585, node.z);
     group.add(pad);
 
-    // Crosswalk bars
     for (let s = -6; s <= 6; s += 3) {
       const barN = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.8).rotateX(-Math.PI / 2), stripeMat);
       barN.position.set(node.x + s, 0.605, node.z - 8.5);
@@ -260,6 +365,10 @@ export function buildCityMeshes(params: {
       barE.position.set(node.x + 8.5, 0.605, node.z + s);
       group.add(barN, barE);
     }
+
+    const manhole = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.04, 12), manholeMat);
+    manhole.position.set(node.x + 3.2, 0.61, node.z + 2.4);
+    group.add(manhole);
 
     const nsGreen = idx % 2 === 0;
     for (const [ox, oz, isNs] of [
@@ -276,7 +385,6 @@ export function buildCityMeshes(params: {
       group.add(pole, head);
     }
 
-    // Street tree on corner sidewalk
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.6, 6), trunkMat);
     trunk.position.set(node.x - 13.5, 1.7, node.z + 13.5);
     const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(1.85, 0), leafMat);
@@ -284,7 +392,7 @@ export function buildCityMeshes(params: {
     group.add(trunk, canopy);
   });
 
-  // 4. Potholes across downtown streets
+  // 4. Potholes
   const potholeRimMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.95 });
   const potholePitMat = new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 1.0 });
   for (const ph of params.potholes ?? []) {
@@ -298,7 +406,7 @@ export function buildCityMeshes(params: {
     group.add(rim, pit);
   }
 
-  // 5. Toronto construction equipment: orange barrels, Jersey barriers, excavators & tower cranes
+  // 5. Construction zones
   const barrelMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.45 });
   const whiteBandMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
   const heavyYellowMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.4, metalness: 0.35 });
@@ -309,12 +417,10 @@ export function buildCityMeshes(params: {
     zone.position.set(cz.x, cz.y, cz.z);
     zone.rotation.y = cz.angle;
 
-    // Steel trench plate on road
     const plate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 4.8), steelPlateMat);
     plate.position.set(0, 0.04, 0);
     zone.add(plate);
 
-    // Line of orange/white construction pylons/barrels
     const count = Math.max(4, Math.floor(cz.length / 3.2));
     for (let k = 0; k < count; k++) {
       const zOff = -cz.length * 0.5 + k * 3.2;
@@ -325,7 +431,6 @@ export function buildCityMeshes(params: {
       zone.add(barrel, stripe);
     }
 
-    // Yellow excavator
     if (cz.hasExcavator) {
       const tracks = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.65, 3.2), poleMat);
       tracks.position.set(0.4, 0.35, -2.2);
@@ -337,7 +442,6 @@ export function buildCityMeshes(params: {
       zone.add(tracks, cab, boom);
     }
 
-    // Tall yellow Toronto condo tower crane
     if (cz.hasCrane) {
       const mast = new THREE.Mesh(new THREE.BoxGeometry(1.6, 54, 1.6), heavyYellowMat);
       mast.position.set(3.8, 27, 2.5);
@@ -345,18 +449,16 @@ export function buildCityMeshes(params: {
       jib.position.set(3.8, 54.5, 11);
       zone.add(mast, jib);
     }
-
     group.add(zone);
   }
 
-  // 6. Facade-textured Toronto buildings with rooftop mechanical penthouses
+  // 6. Facade-textured Toronto buildings
   const facadeDefs = [
     { base: '#273849', win: '#93c5fd', mullion: '#111827' },
     { base: '#57493f', win: '#fde68a', mullion: '#1f2937' },
     { base: '#2b3d4f', win: '#bae6fd', mullion: '#0f172a' },
     { base: '#44403c', win: '#fcd34d', mullion: '#18181b' },
   ];
-
   const facadeMats = facadeDefs.map((d) => {
     const tex = makeFacadeTexture(d.base, d.win, d.mullion);
     return new THREE.MeshStandardMaterial({
@@ -368,7 +470,6 @@ export function buildCityMeshes(params: {
       metalness: 0.38,
     });
   });
-
   const roofMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85 });
 
   params.buildings.forEach((bldg, idx) => {
@@ -383,12 +484,139 @@ export function buildCityMeshes(params: {
       const h = Math.min(210, Math.max(14, bldg.height || 28));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
-      const mat = facadeMats[idx % facadeMats.length];
-      group.add(new THREE.Mesh(geo, [roofMat, mat]));
+      group.add(new THREE.Mesh(geo, [roofMat, facadeMats[idx % facadeMats.length]]));
     } catch {
       // Skip malformed footprint
     }
   });
 
-  return { group, facadeMats };
+  // 7. Instanced Traffic & Pedestrians (thousands of rule-following agents, spaced off construction zones)
+  const validCorridors = params.corridors.filter((c) => Math.hypot(c.bx - c.ax, c.bz - c.az) > 2);
+  const zones = params.constructionZones ?? [];
+
+  const CAR_COUNT = 2200;
+  const PED_COUNT = 2800;
+
+  const carGeo = new THREE.BoxGeometry(1.75, 1.05, 3.8);
+  const carMat = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.55 });
+  const carInst = new THREE.InstancedMesh(carGeo, carMat, CAR_COUNT);
+
+  const palette = ['#ef4444', '#3b82f6', '#f8fafc', '#111827', '#eab308', '#10b981', '#64748b'];
+  const tmpColor = new THREE.Color();
+
+  interface Agent {
+    corrIdx: number;
+    t: number;
+    speed: number;
+    laneOff: number;
+    dir: number;
+    y: number;
+  }
+
+  const carAgents: Agent[] = [];
+  for (let i = 0; i < CAR_COUNT; i++) {
+    const corrIdx = validCorridors.length ? i % validCorridors.length : 0;
+    const c = validCorridors[corrIdx];
+    const side = c?.oneway ? 0.35 : (i % 2 === 0 ? 0.45 : -0.45);
+    carAgents.push({
+      corrIdx,
+      t: (i * 0.37) % 1,
+      speed: 0.04 + (i % 5) * 0.012,
+      laneOff: (c?.halfW ?? 4) * side,
+      dir: c?.oneway ? 1 : i % 2 === 0 ? 1 : -1,
+      y: c?.yStart ?? 0.6,
+    });
+    tmpColor.set(palette[i % palette.length]);
+    carInst.setColorAt(i, tmpColor);
+  }
+  if (carInst.instanceColor) carInst.instanceColor.needsUpdate = true;
+  group.add(carInst);
+
+  const pedGeo = new THREE.CapsuleGeometry(0.28, 1.05, 4, 6);
+  const pedMat = new THREE.MeshStandardMaterial({ roughness: 0.78 });
+  const pedInst = new THREE.InstancedMesh(pedGeo, pedMat, PED_COUNT);
+
+  const pedAgents: Agent[] = [];
+  for (let i = 0; i < PED_COUNT; i++) {
+    const corrIdx = validCorridors.length ? (i * 3) % validCorridors.length : 0;
+    const c = validCorridors[corrIdx];
+    const side = i % 2 === 0 ? 1 : -1;
+    pedAgents.push({
+      corrIdx,
+      t: (i * 0.19) % 1,
+      speed: 0.012 + (i % 4) * 0.004,
+      laneOff: side * ((c?.halfW ?? 4) + 1.4 + (i % 3) * 0.55),
+      dir: i % 3 === 0 ? -1 : 1,
+      y: 0.6,
+    });
+    tmpColor.set(palette[(i + 2) % palette.length]);
+    pedInst.setColorAt(i, tmpColor);
+  }
+  if (pedInst.instanceColor) pedInst.instanceColor.needsUpdate = true;
+  group.add(pedInst);
+
+  const dummy = new THREE.Object3D();
+
+  const crowdRig: CrowdTrafficRig = {
+    update(_elapsed, dt) {
+      if (!validCorridors.length) return;
+      const stepDt = Math.min(dt, 0.05);
+
+      for (let i = 0; i < CAR_COUNT; i++) {
+        const a = carAgents[i];
+        const c = validCorridors[a.corrIdx];
+        a.t += a.speed * a.dir * stepDt;
+        if (a.t > 1) a.t -= 1;
+        if (a.t < 0) a.t += 1;
+
+        const dx = c.bx - c.ax;
+        const dz = c.bz - c.az;
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = -dz / len;
+        const uz = dx / len;
+        const x = c.ax + dx * a.t + ux * a.laneOff;
+        const z = c.az + dz * a.t + uz * a.laneOff;
+        const y = c.yStart + (c.yEnd - c.yStart) * a.t;
+
+        const nearZone = zones.some((cz) => Math.hypot(x - cz.x, z - cz.z) < cz.length * 0.6 + 3.5);
+        dummy.position.set(x, y + (nearZone ? 0 : 0.55), z);
+        dummy.rotation.set(0, Math.atan2(dx * a.dir, dz * a.dir), 0);
+        dummy.scale.set(1, nearZone ? 0.001 : 1, 1);
+        dummy.updateMatrix();
+        carInst.setMatrixAt(i, dummy.matrix);
+      }
+      carInst.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < PED_COUNT; i++) {
+        const a = pedAgents[i];
+        const c = validCorridors[a.corrIdx];
+        if (c.isElevated) {
+          dummy.scale.set(0.001, 0.001, 0.001);
+          dummy.updateMatrix();
+          pedInst.setMatrixAt(i, dummy.matrix);
+          continue;
+        }
+        a.t += a.speed * a.dir * stepDt;
+        if (a.t > 1) a.t -= 1;
+        if (a.t < 0) a.t += 1;
+
+        const dx = c.bx - c.ax;
+        const dz = c.bz - c.az;
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = -dz / len;
+        const uz = dx / len;
+        const x = c.ax + dx * a.t + ux * a.laneOff;
+        const z = c.az + dz * a.t + uz * a.laneOff;
+
+        dummy.position.set(x, 1.4, z);
+        dummy.rotation.set(0, Math.atan2(dx * a.dir, dz * a.dir), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pedInst.setMatrixAt(i, dummy.matrix);
+      }
+      pedInst.instanceMatrix.needsUpdate = true;
+    },
+  };
+
+  return { group, facadeMats, crowdRig };
 }
