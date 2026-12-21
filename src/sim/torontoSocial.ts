@@ -1,3 +1,5 @@
+import voicePack from '@/config/voicePack.json';
+
 export type NpcArchetype = 'roadman' | 'ttc_commuter' | 'barista' | 'raptors_fan';
 
 export interface DialogueOption {
@@ -7,6 +9,7 @@ export interface DialogueOption {
   reply: string;
   lifeDelta: number;
   respectDelta: number;
+  demeritDelta: number;
   startsFight?: boolean;
 }
 
@@ -15,144 +18,184 @@ export interface TorontoNpcProfile {
   name: string;
   archetype: NpcArchetype;
   spot: string;
+  ambientLine: string;
   greeting: string;
+  voiceId: string;
   options: DialogueOption[];
 }
 
-const ARCHETYPES: Record<NpcArchetype, { names: string[]; greetings: string[]; options: DialogueOption[] }> = {
+const ARCHETYPES: Record<
+  NpcArchetype,
+  { names: string[]; voiceId: string; ambient: string[]; greetings: string[]; options: DialogueOption[] }
+> = {
   roadman: {
-    names: ['Kofi', 'Tariq', 'Devon', 'Manny'],
+    names: ['Kofi', 'Tariq', 'Devon', 'Manny', 'Jermaine', 'Sami'],
+    voiceId: 'toronto-mandem-1',
+    ambient: [
+      'Wallahi fam, three 504 streetcars back-to-back and none of them stopping, nyeah eh?',
+      'Crodie really pulled up to King West in a rented coupe acting like he owns OVO, ahlie?',
+      'Say less bro, it is minus five outside and mans still got the iced coffee in hand.',
+      'Yo check the fit though—clean puffer, fresh forces, no cap we outside.',
+    ],
     greetings: [
-      'Yo fam, watch the puffer, wallahi the Line 1 delay already had me cooked.',
-      'Nyeah eh crodie, you got a lighter or you just spinning the block?',
-      'Say less boss, why you parked like you own Front Street?',
+      'Yo fam what’s good, you lost or you spinning the block for real?',
+      'Nyeah eh crodie, clean whip! Where you sliding to right now?',
+      'Say less boss, watch the fresh kicks—what’s the word downtown?',
     ],
     options: [
       {
         key: '1',
-        label: 'Dap him up & offer a double-double',
+        label: 'Dap him up & grab him a double-double',
         tone: 'nice',
-        reply: 'Ahlie?! You a real one, bless up. Take care out here, mandem.',
+        reply: 'Ahlie?! Wallahi you a real one, bless up fam. Stay safe on the Gardiner.',
         lifeDelta: 12,
         respectDelta: 15,
+        demeritDelta: -1,
       },
       {
         key: '2',
-        label: 'Ask about the best shawarma spot',
+        label: 'Ask where the real shawarma spot is',
         tone: 'chaotic',
-        reply: 'Garlic sauce extra, no salad, trust me—if you put lettuce on it I am personally offended.',
+        reply: 'Extra garlic sauce, spicy, no lettuce—if they put lettuce on your wrap walk straight out.',
         lifeDelta: 5,
-        respectDelta: 6,
+        respectDelta: 8,
+        demeritDelta: 0,
       },
       {
         key: '3',
-        label: 'Talk reckless & swing on him',
+        label: 'Talk reckless & start swinging',
         tone: 'fight',
-        reply: 'Ayo relax! Square up then, nobody touches the Moncler for free!',
-        lifeDelta: -22,
-        respectDelta: -18,
+        reply: 'Ayo relax! Nobody talks like that on Front Street—square up then!',
+        lifeDelta: -20,
+        respectDelta: -15,
+        demeritDelta: 4,
         startsFight: true,
       },
     ],
   },
   ttc_commuter: {
-    names: ['Priya', 'Samira', 'Owen', 'Chloe'],
+    names: ['Priya', 'Samira', 'Owen', 'Chloe', 'Nadia', 'Liam'],
+    voiceId: 'toronto-ttc-3',
+    ambient: [
+      'Signal problems at St. Andrew again... honestly I should have just walked from Union.',
+      'Why does Presto always decline right when the doors are closing?!',
+      'Watch out for the streetcar tracks if you’re turning onto King, they’re slick today.',
+    ],
     greetings: [
-      'Tell me the shuttle buses are actually moving or I am walking to Union.',
-      'Excuse me, do you know if the Gardiner is backed up past Spadina?',
+      'Hey! Please tell me the 510 Spadina is actually moving up ahead.',
+      'Excuse me, is the Gardiner backed up all the way to Jameson again?',
     ],
     options: [
       {
         key: '1',
-        label: 'Give her a lift toward Union',
+        label: 'Offer a ride toward Union Station',
         tone: 'nice',
-        reply: 'Oh my gosh, thank you! You just saved my entire shift.',
+        reply: 'Lifesaver! Seriously, you just saved me twenty minutes in the wind.',
         lifeDelta: 14,
         respectDelta: 14,
+        demeritDelta: -1,
       },
       {
         key: '2',
-        label: 'Blame the signal tracks',
+        label: 'Roast the TTC shuttle buses together',
         tone: 'chaotic',
-        reply: 'Every single time. At this point I am naming the pigeons.',
-        lifeDelta: 4,
-        respectDelta: 5,
+        reply: 'Three shuttle buses in a row and all of them say Out of Service—classic Toronto.',
+        lifeDelta: 5,
+        respectDelta: 7,
+        demeritDelta: 0,
       },
       {
         key: '3',
-        label: 'Start beef over the last seat',
+        label: 'Shove past & start beef',
         tone: 'fight',
-        reply: 'Excuse me?! Hands off, I have been standing since Eglinton!',
+        reply: 'Excuse you?! Hands off, I have been waiting here since rush hour!',
         lifeDelta: -16,
-        respectDelta: -15,
+        respectDelta: -14,
+        demeritDelta: 3,
         startsFight: true,
       },
     ],
   },
   barista: {
-    names: ['Noah', 'Maya', 'Zoe', 'Liam'],
+    names: ['Noah', 'Maya', 'Zoe', 'Ethan', 'Aaliyah'],
+    voiceId: 'toronto-ttc-3',
+    ambient: [
+      'Eight dollars for an oat cortado and people still tip twenty-five percent, downtown is wild.',
+      'We ran out of almond croissants ten minutes ago and somebody nearly cried.',
+    ],
     greetings: [
-      'Oat cortado or iced matcha? Either way it is nine bucks, no eye contact.',
-      'Bro the line out the door is wild today, what is good?',
+      'Yo welcome in—iced matcha or double espresso before you hit the DVP?',
+      'Bro the line was wrapped around the block, what can I get started for you?',
     ],
     options: [
       {
         key: '1',
-        label: 'Tip big & hype up his shift',
+        label: 'Drop a big tip & hype the shift',
         tone: 'nice',
-        reply: 'W mans! First round on the house next time you slide through.',
+        reply: 'W mans! Next espresso is on the house whenever you roll through.',
         lifeDelta: 15,
         respectDelta: 12,
+        demeritDelta: -1,
       },
       {
         key: '2',
-        label: 'Order a plain cup of hot water',
+        label: 'Order tap water in a fancy cup',
         tone: 'chaotic',
-        reply: 'Diabolical behavior. Respect for the commitment though.',
-        lifeDelta: 3,
-        respectDelta: 8,
+        reply: 'Diabolical move, honestly I respect the confidence.',
+        lifeDelta: 4,
+        respectDelta: 9,
+        demeritDelta: 0,
       },
       {
         key: '3',
-        label: 'Throw the cup & start a brawl',
+        label: 'Flip the tip jar & throw hands',
         tone: 'fight',
-        reply: 'Yo! Come around the counter and say that!',
+        reply: 'Yo! Come over here and try that again!',
         lifeDelta: -18,
-        respectDelta: -20,
+        respectDelta: -18,
+        demeritDelta: 4,
         startsFight: true,
       },
     ],
   },
   raptors_fan: {
-    names: ['Jalen', 'Andre', 'Tessa', 'Rohan'],
+    names: ['Jalen', 'Andre', 'Tessa', 'Rohan', 'Marcus'],
+    voiceId: 'toronto-kingwest-2',
+    ambient: [
+      'Jurassic Park is already lit outside Scotiabank Arena, fourth quarter’s gonna be crazy!',
+      'Bro paid forty bucks for parking just to watch us blow a fifteen-point lead.',
+    ],
     greetings: [
-      'Jurassic Park is packed already, you think we are running the fourth tonight?',
-      'Ayooo, clean whip! Sound system actually hitting or what?',
+      'Ayooo! You heading down to Bremner for tip-off or just flexing the car?',
+      'We the North fam! Tell me you got us winning by double digits tonight.',
     ],
     options: [
       {
         key: '1',
-        label: 'Hyped chant: "Let’s go Raptors!"',
+        label: 'Chant "Let’s Go Raptors!" with him',
         tone: 'nice',
-        reply: 'That is what I am talking about! Good energy only tonight.',
-        lifeDelta: 10,
+        reply: 'Yessir! Pure good energy down on Bremner tonight!',
+        lifeDelta: 11,
         respectDelta: 16,
+        demeritDelta: -1,
       },
       {
         key: '2',
-        label: 'Ask where the cheap parking is',
+        label: 'Ask where to find free downtown parking',
         tone: 'chaotic',
-        reply: 'Cheap parking downtown? Brother, dream bigger.',
+        reply: 'Free parking by Scotiabank? Crodie, you got better odds winning the 50/50 draw.',
         lifeDelta: 4,
-        respectDelta: 4,
+        respectDelta: 6,
+        demeritDelta: 0,
       },
       {
         key: '3',
-        label: 'Trash-talk the squad & throw hands',
+        label: 'Trash-talk the team & swing',
         tone: 'fight',
-        reply: 'Say less, put your dukes up then!',
-        lifeDelta: -25,
+        reply: 'Say less, put your hands up right now!',
+        lifeDelta: -22,
         respectDelta: -15,
+        demeritDelta: 5,
         startsFight: true,
       },
     ],
@@ -164,30 +207,79 @@ const ORDER: NpcArchetype[] = ['roadman', 'ttc_commuter', 'barista', 'raptors_fa
 export function createTorontoNpcProfile(id: number, streetName: string): TorontoNpcProfile {
   const archetype = ORDER[id % ORDER.length];
   const spec = ARCHETYPES[archetype];
-  const name = spec.names[id % spec.names.length];
-  const greeting = spec.greetings[id % spec.greetings.length];
   return {
     id,
-    name,
+    name: spec.names[id % spec.names.length],
     archetype,
     spot: streetName || 'Bremner & York',
-    greeting,
+    ambientLine: spec.ambient[id % spec.ambient.length],
+    greeting: spec.greetings[id % spec.greetings.length],
+    voiceId: spec.voiceId,
     options: spec.options,
   };
 }
 
-export function speakTorontoLine(text: string) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+let activeAudio: HTMLAudioElement | null = null;
+
+export async function playTorontoVoice(text: string, preferredVoiceId?: string) {
+  if (typeof window === 'undefined') return;
+  const chosenId = preferredVoiceId || voicePack.selectedVoiceId;
+  const entry = voicePack.voices.find((v) => v.id === chosenId) ?? voicePack.voices[0];
+
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+
+  // 1. Try ElevenLabs neural TTS route if configured in .env.local
   try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.04;
-    utter.pitch = 1.02;
-    const voices = window.speechSynthesis.getVoices();
-    const enCa = voices.find((v) => /en[-_](CA|GB)/i.test(v.lang));
-    if (enCa) utter.voice = enCa;
-    window.speechSynthesis.speak(utter);
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voiceId: entry.elevenLabsVoiceId }),
+    });
+    if (res.ok && res.headers.get('content-type')?.includes('audio/')) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      activeAudio = audio;
+      await audio.play();
+      return;
+    }
   } catch {
-    // Ignore blocked speech synthesis
+    // Fall through to saved repo sample or Web Speech
+  }
+
+  // 2. Try saved repo sample audio in public/voices/*.mp3 if user dropped files in
+  if (entry.sampleFile) {
+    try {
+      const head = await fetch(entry.sampleFile, { method: 'HEAD' });
+      if (head.ok) {
+        const audio = new Audio(entry.sampleFile);
+        activeAudio = audio;
+        await audio.play();
+        return;
+      }
+    } catch {
+      // Fall through to browser speech
+    }
+  }
+
+  // 3. Browser speech fallback with tuned pitch/rate
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = entry.rate ?? 1.05;
+      utter.pitch = entry.pitch ?? 1.0;
+      const voices = window.speechSynthesis.getVoices();
+      const picked =
+        voices.find((v) => /en[-_](CA|GB)/i.test(v.lang)) ??
+        voices.find((v) => /en/i.test(v.lang));
+      if (picked) utter.voice = picked;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore autoplay blocks until first keypress/click
+    }
   }
 }

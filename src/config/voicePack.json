@@ -1,0 +1,30 @@
+{
+  "provider": "repo-audio-or-elevenlabs",
+  "selectedVoiceId": "toronto-mandem-1",
+  "voices": [
+    {
+      "id": "toronto-mandem-1",
+      "label": "Scarborough / Jane & Finch Mans",
+      "elevenLabsVoiceId": "pNInz6obpgDQGcFmaJgB",
+      "sampleFile": "/voices/mandem-1.mp3",
+      "rate": 1.06,
+      "pitch": 0.94
+    },
+    {
+      "id": "toronto-kingwest-2",
+      "label": "King West / Financial Bro",
+      "elevenLabsVoiceId": "TxGEqnHWrfWFTfGW9XjX",
+      "sampleFile": "/voices/kingwest-2.mp3",
+      "rate": 1.08,
+      "pitch": 1.04
+    },
+    {
+      "id": "toronto-ttc-3",
+      "label": "Downtown Commuter / Barista",
+      "elevenLabsVoiceId": "EXAVITQu4vr4xnSDxMaL",
+      "sampleFile": "/voices/commuter-3.mp3",
+      "rate": 1.02,
+      "pitch": 1.12
+    }
+  ]
+}

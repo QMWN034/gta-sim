@@ -8,12 +8,13 @@ import { buildCityMeshes } from '@/scene/cityBuilder';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
 import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
 import { buildDetailedVehicle, type VehicleRig } from '@/scene/vehiclesMesh';
-import { buildArticulatedHuman, type ArticulatedHuman } from '@/scene/characterMesh';
+import { buildArticulatedHuman, type ArticulatedHuman, type CombatMove } from '@/scene/characterMesh';
 import { PLAYER_VEHICLES, type VehicleId } from '@/sim/vehicles';
 import { SimControlsHud, type TimeOfDay } from '@/components/SimControlsHud';
+import voicePack from '@/config/voicePack.json';
 import {
   createTorontoNpcProfile,
-  speakTorontoLine,
+  playTorontoVoice,
   type DialogueOption,
   type TorontoNpcProfile,
 } from '@/sim/torontoSocial';
@@ -31,6 +32,7 @@ interface PedActor {
   profile: TorontoNpcProfile;
   hostile: boolean;
   cooldown: number;
+  spokenRecently: number;
 }
 
 interface TrafficActor {
@@ -45,7 +47,7 @@ interface TrafficActor {
 function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: RoadCorridor[]) {
   const hw = corridors.filter((c) => c.isElevated || c.isRamp);
   return buildings.filter((b) => {
-    const fp = b.footprint;
+    const fp = b.footprint || b.pts;
     if (!fp || fp.length < 3) return false;
     let cx = 0;
     let cz = 0;
@@ -65,7 +67,7 @@ function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: R
         const lenSq = vx * vx + vz * vz || 1e-6;
         const u = Math.max(0, Math.min(1, ((sx - seg.ax) * vx + (sz - seg.az) * vz) / lenSq));
         const d = Math.hypot(sx - (seg.ax + vx * u), sz - (seg.az + vz * u));
-        if (d < seg.halfW + 6.5) return false;
+        if (d < seg.halfW + 7.5) return false;
       }
     }
     return true;
@@ -82,9 +84,13 @@ export default function Home() {
   const [mode, setMode] = useState<'driving' | 'foot' | 'ttc'>('driving');
   const [life, setLife] = useState(100);
   const [respect, setRespect] = useState(50);
+  const [demerits, setDemerits] = useState(0);
+  const [impoundSec, setImpoundSec] = useState(0);
+
   const [activeNpc, setActiveNpc] = useState<TorontoNpcProfile | null>(null);
-  const [npcReply, setNpcReply] = useState<string | null>(null);
-  const [toast, setToast] = useState('WASD drive • F hop out / board TTC • E talk • Space punch');
+  const [subtitle, setSubtitle] = useState<{ speaker: string; text: string } | null>(null);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(voicePack.selectedVoiceId);
+  const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
 
   const [hud, setHud] = useState({
     speedKmh: 0,
@@ -99,25 +105,64 @@ export default function Home() {
   const camIdxRef = useRef<number>(camIdx);
   const modeRef = useRef<'driving' | 'foot' | 'ttc'>(mode);
   const activeNpcRef = useRef<TorontoNpcProfile | null>(activeNpc);
-  const actionQueueRef = useRef<Array<'punch' | 'choose1' | 'choose2' | 'choose3' | 'toggleFoot' | 'talk'>>([]);
+  const impoundRef = useRef<number>(impoundSec);
+  const voiceRef = useRef<string>(selectedVoiceId);
+  const actionQueueRef = useRef<
+    Array<'jab' | 'hook' | 'kick' | 'choose1' | 'choose2' | 'choose3' | 'toggleFoot' | 'talk'>
+  >([]);
 
   vehicleRef.current = vehicleId;
   timeRef.current = timeOfDay;
   camIdxRef.current = camIdx;
   modeRef.current = mode;
   activeNpcRef.current = activeNpc;
+  impoundRef.current = impoundSec;
+  voiceRef.current = selectedVoiceId;
+
+  const addDemerits = (delta: number, reason: string) => {
+    if (delta === 0) return;
+    setDemerits((prev) => {
+      const next = Math.max(0, Math.min(15, prev + delta));
+      if (next >= 15 && impoundRef.current <= 0) {
+        setImpoundSec(60);
+        impoundRef.current = 60;
+        setSubtitle({
+          speaker: 'Toronto Police Dispatch',
+          text: '15 Demerit Points reached — vehicle impounded for 60 seconds! Walk or take the TTC.',
+        });
+        return 0;
+      }
+      if (delta > 0) {
+        setSubtitle({ speaker: 'TPS Traffic Alert', text: `+${delta} Demerit Pts (${reason}) • ${next}/15` });
+      }
+      return next;
+    });
+  };
 
   const applyChoice = (opt: DialogueOption) => {
     setLife((prev) => Math.max(0, Math.min(100, prev + opt.lifeDelta)));
     setRespect((prev) => Math.max(0, Math.min(100, prev + opt.respectDelta)));
-    setNpcReply(opt.reply);
-    speakTorontoLine(opt.reply);
-    setToast(
-      opt.startsFight
-        ? `Brawl started! Life ${opt.lifeDelta} • Respect ${opt.respectDelta}`
-        : `Good vibes: Life ${opt.lifeDelta >= 0 ? '+' : ''}${opt.lifeDelta} • Respect ${opt.respectDelta >= 0 ? '+' : ''}${opt.respectDelta}`
-    );
+    if (opt.demeritDelta !== 0) addDemerits(opt.demeritDelta, 'Street Altercation');
+    const speaker = activeNpcRef.current?.name ?? 'Torontoman';
+    setSubtitle({ speaker, text: opt.reply });
+    void playTorontoVoice(opt.reply, voiceRef.current);
   };
+
+  // Impound countdown timer
+  useEffect(() => {
+    if (impoundSec <= 0) return;
+    const id = window.setInterval(() => {
+      setImpoundSec((prev) => {
+        const next = Math.max(0, prev - 1);
+        impoundRef.current = next;
+        if (next === 0) {
+          setSubtitle({ speaker: 'Impound Lot', text: 'Your car is released! Press F near your whip to drive.' });
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [impoundSec]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -126,7 +171,7 @@ export default function Home() {
     let disposed = false;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#3b2f4a');
-    scene.fog = new THREE.FogExp2('#3b2f4a', 0.00105);
+    scene.fog = new THREE.FogExp2('#3b2f4a', 0.00095);
 
     const camera = new THREE.PerspectiveCamera(
       60,
@@ -151,14 +196,14 @@ export default function Home() {
       new THREE.PlaneGeometry(2600, 2600).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: '#1f3329', roughness: 0.94 })
     );
-    ground.position.y = -0.15;
+    ground.position.y = -0.2;
     scene.add(ground);
 
     const district = buildTorontoDistrict();
     scene.add(district.group);
 
     const carAnchor = new THREE.Group();
-    carAnchor.position.set(0, 0.72, 0);
+    carAnchor.position.set(0, 0.66, 0);
     scene.add(carAnchor);
 
     let currentVehicleId: VehicleId = vehicleRef.current;
@@ -200,54 +245,56 @@ export default function Home() {
         facadeMats = city.facadeMats;
         scene.add(city.group);
 
-        // Spawn 75 animated Torontomans near downtown streets
-        const jackets = ['#dc2626', '#059669', '#d97706', '#7c3aed', '#0284c7', '#18181b', '#e11d48'];
-        const hats = ['#111827', '#dc2626', '#1d4ed8', null, null];
+        // Spawn 160 animated Torontomans across downtown sidewalks
+        const jackets = ['#dc2626', '#059669', '#d97706', '#7c3aed', '#0284c7', '#18181b', '#e11d48', '#0f766e'];
+        const hats = ['#111827', '#dc2626', '#1d4ed8', '#f59e0b', null, null];
         const groundCorridors = clean.corridors.filter((c) => !c.isElevated && !c.isRamp);
 
-        for (let i = 0; i < groundCorridors.length && peds.length < 75; i += 2) {
-          const c = groundCorridors[i];
-          const px = (c.ax + c.bx) * 0.5 + (peds.length % 2 === 0 ? 5.2 : -5.2);
-          const pz = (c.az + c.bz) * 0.5;
+        for (let i = 0; peds.length < 160 && groundCorridors.length > 0; i++) {
+          const c = groundCorridors[i % groundCorridors.length];
+          const tPos = ((i * 0.29) % 0.8) + 0.1;
+          const px = c.ax + (c.bx - c.ax) * tPos + (peds.length % 2 === 0 ? 5.2 : -5.2);
+          const pz = c.az + (c.bz - c.az) * tPos;
           const human = buildArticulatedHuman({
             jacketColor: jackets[peds.length % jackets.length],
             pantsColor: peds.length % 3 === 0 ? '#334155' : '#18181b',
             hatColor: hats[peds.length % hats.length],
           });
-          human.root.position.set(px, 0.58, pz);
+          human.root.position.set(px, 0.6, pz);
           scene.add(human.root);
           peds.push({
             id: peds.length + 1,
             human,
             x: px,
             z: pz,
-            y: 0.58,
+            y: 0.6,
             yaw: Math.random() * Math.PI * 2,
-            walkSpeed: peds.length % 3 === 0 ? 0 : 1.35,
+            walkSpeed: peds.length % 4 === 0 ? 0 : 1.4,
             profile: createTorontoNpcProfile(peds.length + 1, c.name || 'Downtown Toronto'),
             hostile: false,
             cooldown: 0,
+            spokenRecently: 0,
           });
         }
 
-        // Spawn 130 NPC cars + 14 rideable TTC Streetcars across ground & Gardiner corridors
+        // Spawn 240 NPC cars + 22 rideable TTC streetcars
         const npcSpecs = [PLAYER_VEHICLES.sedan, PLAYER_VEHICLES.suv, PLAYER_VEHICLES.coupe];
-        const npcColors = ['#e2e8f0', '#334155', '#0f172a', '#2563eb', '#dc2626', '#ca8a04', '#475569'];
-        const driveCorridors = clean.corridors.filter((c) => !c.isRamp && Math.hypot(c.bx - c.ax, c.bz - c.az) > 12);
+        const npcColors = ['#e2e8f0', '#334155', '#0f172a', '#2563eb', '#dc2626', '#ca8a04', '#475569', '#059669'];
+        const driveCorridors = clean.corridors.filter((c) => !c.isRamp && Math.hypot(c.bx - c.ax, c.bz - c.az) > 10);
 
-        for (let i = 0; i < driveCorridors.length && traffic.length < 144; i++) {
-          const c = driveCorridors[i];
-          const isTtc = !c.isElevated && traffic.length % 10 === 0;
+        for (let i = 0; traffic.length < 262 && driveCorridors.length > 0; i++) {
+          const c = driveCorridors[i % driveCorridors.length];
+          const isTtc = !c.isElevated && traffic.length % 12 === 0;
           const baseSpec = npcSpecs[traffic.length % npcSpecs.length];
           const rig = buildDetailedVehicle(baseSpec, isTtc, npcColors[traffic.length % npcColors.length]);
           scene.add(rig.root);
           traffic.push({
             rig,
             corridor: c,
-            t: (i * 0.37) % 1,
-            speed: isTtc ? 11.5 : c.isElevated ? 25 : 14.5,
+            t: (i * 0.41) % 1,
+            speed: isTtc ? 11.5 : c.isElevated ? 26 : 15,
             isTtc,
-            routeLabel: isTtc ? (traffic.length % 20 === 0 ? '504 King Streetcar' : '510 Spadina Streetcar') : 'Traffic',
+            routeLabel: isTtc ? (traffic.length % 24 === 0 ? '504 King Streetcar' : '510 Spadina Streetcar') : 'Traffic',
           });
         }
 
@@ -264,17 +311,21 @@ export default function Home() {
       })
       .catch(() => {});
 
+    let comboStep = 0;
     const keys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       keys.add(k);
       if (k === 'c') setCamIdx((prev) => (prev + 1) % CAMERA_MODES.length);
       if (k === 'm') setShowMinimap((prev) => !prev);
+      if (k === 'v') setShowVoiceDrawer((prev) => !prev);
       if (k === 'f') actionQueueRef.current.push('toggleFoot');
       if (k === 'e') actionQueueRef.current.push('talk');
-      if (k === ' ') {
-        e.preventDefault();
-        actionQueueRef.current.push('punch');
+      if (k === 'k') actionQueueRef.current.push('kick');
+      if (k === 'j' || k === ' ') {
+        if (k === ' ') e.preventDefault();
+        comboStep = (comboStep + 1) % 3;
+        actionQueueRef.current.push(comboStep === 1 ? 'jab' : comboStep === 2 ? 'hook' : 'kick');
       }
       if (k === '1') actionQueueRef.current.push('choose1');
       if (k === '2') actionQueueRef.current.push('choose2');
@@ -294,7 +345,7 @@ export default function Home() {
 
     let carX = 0;
     let carZ = 0;
-    let carY = 0.72;
+    let carY = 0.66;
     let carYaw = 0;
     let carPitch = 0;
     let speed = 0;
@@ -302,10 +353,14 @@ export default function Home() {
 
     let footX = 0;
     let footZ = 0;
-    let footY = 0.58;
+    let footY = 0.6;
     let footYaw = 0;
 
-    let punchTimer = 0;
+    let activeMove: CombatMove = 'none';
+    let moveTimer = 0;
+    let moveDuration = 0.34;
+    let speedTicketCooldown = 0;
+    let ambientVoiceCooldown = 0;
     let hudTimer = 0;
     let lastTime = performance.now();
     let rafId = 0;
@@ -343,6 +398,19 @@ export default function Home() {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
+      if (speedTicketCooldown > 0) speedTicketCooldown -= dt;
+      if (ambientVoiceCooldown > 0) ambientVoiceCooldown -= dt;
+
+      // Force player out of car if impounded
+      if (impoundRef.current > 0 && modeRef.current === 'driving') {
+        footX = carX + 2.6;
+        footZ = carZ;
+        footY = carY;
+        playerHuman.root.visible = true;
+        setMode('foot');
+        modeRef.current = 'foot';
+      }
+
       if (vehicleRef.current !== currentVehicleId) {
         currentVehicleId = vehicleRef.current;
         carAnchor.remove(carRig.root);
@@ -361,14 +429,13 @@ export default function Home() {
       }
       district.update(timeRef.current, now * 0.001);
 
-      // Update moving traffic & rideable TTC streetcars
       for (const tr of traffic) {
         const segLen = Math.hypot(tr.corridor.bx - tr.corridor.ax, tr.corridor.bz - tr.corridor.az) || 1;
         tr.t += (tr.speed * dt) / segLen;
         if (tr.t > 1) tr.t -= 1;
         const tx = tr.corridor.ax + (tr.corridor.bx - tr.corridor.ax) * tr.t;
         const tz = tr.corridor.az + (tr.corridor.bz - tr.corridor.az) * tr.t;
-        const ty = tr.corridor.yStart + (tr.corridor.yEnd - tr.corridor.yStart) * tr.t + 0.05;
+        const ty = tr.corridor.yStart + (tr.corridor.yEnd - tr.corridor.yStart) * tr.t + 0.04;
         const yaw = Math.atan2(tr.corridor.bx - tr.corridor.ax, tr.corridor.bz - tr.corridor.az);
         tr.rig.root.position.set(tx, ty, tz);
         tr.rig.root.rotation.y = yaw;
@@ -389,57 +456,62 @@ export default function Home() {
             playerHuman.root.visible = true;
             setMode('foot');
             modeRef.current = 'foot';
-            setToast('Hopped off the TTC streetcar');
           } else if (modeRef.current === 'driving') {
             footX = carX + Math.cos(carYaw) * 2.8;
             footZ = carZ - Math.sin(carYaw) * 2.8;
-            footY = carY - 0.14;
+            footY = carY;
             footYaw = carYaw;
             playerHuman.root.visible = true;
             setMode('foot');
             modeRef.current = 'foot';
-            setToast('On foot — E to talk to Torontomans • F near TTC to ride');
           } else {
-            const nearTtc = findNearestTtc(footX, footZ, 12);
+            const nearTtc = findNearestTtc(footX, footZ, 13);
             if (nearTtc) {
               boardedTtc = nearTtc;
               playerHuman.root.visible = false;
               setActiveNpc(null);
               setMode('ttc');
               modeRef.current = 'ttc';
-              setToast(`Riding ${nearTtc.routeLabel} (Presto tapped • Press F to exit)`);
+              setSubtitle({ speaker: 'TTC Automated Stop', text: `Next stop: ${nearTtc.routeLabel} • Presto accepted.` });
             } else if (Math.hypot(footX - carX, footZ - carZ) < 10) {
-              playerHuman.root.visible = false;
-              setActiveNpc(null);
-              setNpcReply(null);
-              setMode('driving');
-              modeRef.current = 'driving';
-              setToast('Back in the whip');
-            } else {
-              setToast('Walk closer to your car or a red TTC streetcar to board');
+              if (impoundRef.current > 0) {
+                setSubtitle({
+                  speaker: 'Impound Boot',
+                  text: `Car locked for ${impoundRef.current}s more! Ride the TTC or walk.`,
+                });
+              } else {
+                playerHuman.root.visible = false;
+                setActiveNpc(null);
+                setMode('driving');
+                modeRef.current = 'driving';
+              }
             }
           }
         } else if (act === 'talk') {
-          const px = modeRef.current === 'foot' ? footX : modeRef.current === 'ttc' && boardedTtc ? boardedTtc.rig.root.position.x : carX;
-          const pz = modeRef.current === 'foot' ? footZ : modeRef.current === 'ttc' && boardedTtc ? boardedTtc.rig.root.position.z : carZ;
-          const near = findNearestPed(px, pz, 11);
+          const px = modeRef.current === 'foot' ? footX : carX;
+          const pz = modeRef.current === 'foot' ? footZ : carZ;
+          const near = findNearestPed(px, pz, 12);
           if (near) {
             setActiveNpc(near.profile);
-            setNpcReply(null);
-            speakTorontoLine(near.profile.greeting);
-          } else {
-            setToast('No Torontoman nearby — press F to walk over');
+            setSubtitle({ speaker: near.profile.name, text: near.profile.greeting });
+            void playTorontoVoice(near.profile.greeting, voiceRef.current);
           }
-        } else if (act === 'punch') {
-          punchTimer = 0.3;
-          const near = findNearestPed(footX, footZ, 4.5);
+        } else if (act === 'jab' || act === 'hook' || act === 'kick') {
+          activeMove = act;
+          moveDuration = act === 'kick' ? 0.42 : 0.3;
+          moveTimer = moveDuration;
+          const near = findNearestPed(footX, footZ, 4.8);
           if (modeRef.current === 'foot' && near) {
             near.hostile = true;
-            near.cooldown = 1.3;
+            near.cooldown = 1.2;
+            // Knockback push
+            near.x += Math.sin(footYaw) * (act === 'kick' ? 2.4 : 1.3);
+            near.z += Math.cos(footYaw) * (act === 'kick' ? 2.4 : 1.3);
+            near.human.root.position.set(near.x, near.y, near.z);
             setActiveNpc(near.profile);
-            setNpcReply('Yo! Watch the hands, fam!');
-            setRespect((r) => Math.max(0, r - 8));
-            setToast('You threw hands! Respect -8');
+            setSubtitle({ speaker: near.profile.name, text: 'Ayo!! Watch the hands, mandem—square up!' });
+            setRespect((r) => Math.max(0, r - 6));
+            addDemerits(2, 'Street Fight');
           }
         } else if (act === 'choose1' || act === 'choose2' || act === 'choose3') {
           const npc = activeNpcRef.current;
@@ -466,15 +538,13 @@ export default function Home() {
         footY = boardedTtc.rig.root.position.y + 1.2;
         footYaw = boardedTtc.rig.root.rotation.y;
         streetName = boardedTtc.routeLabel;
-        speedLimit = 50;
       } else if (modeRef.current === 'driving') {
         const accel = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 0.75 : 0);
         const steer = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
         steerAngle += (steer * 0.42 - steerAngle) * Math.min(1, dt * 10);
 
-        // Real slope gravity along ramp pitch (-g * sin(pitch))
-        const slopeAccel = -9.81 * Math.sin(carPitch) * 1.45;
-        speed += (accel * 34 + slopeAccel) * dt;
+        const slopeAccel = -9.81 * Math.sin(carPitch) * 1.55;
+        speed += (accel * 35 + slopeAccel) * dt;
         speed *= Math.pow(0.45, dt);
 
         if (Math.abs(speed) > 0.35) {
@@ -490,11 +560,8 @@ export default function Home() {
           if (snapped) {
             nextX = snapped.x;
             nextZ = snapped.z;
-            const targetY = snapped.y + 0.06;
-            const dy = targetY - carY;
-            carY += dy * Math.min(1, dt * 16);
+            carY += (snapped.y + 0.02 - carY) * Math.min(1, dt * 18);
 
-            // Compute signed road slope along vehicle heading for gravity & pitch tilt
             const segDx = snapped.seg.bx - snapped.seg.ax;
             const segDz = snapped.seg.bz - snapped.seg.az;
             const segLen = Math.hypot(segDx, segDz) || 1;
@@ -503,7 +570,7 @@ export default function Home() {
             const targetPitch = -Math.atan(segSlope * align);
             carPitch += (targetPitch - carPitch) * Math.min(1, dt * 10);
 
-            if (snapped.clamped) speed *= 0.55;
+            if (snapped.clamped) speed *= 0.65;
             streetName = snapped.seg.isElevated
               ? 'Gardiner Expressway'
               : snapped.seg.isRamp
@@ -511,6 +578,12 @@ export default function Home() {
                 : snapped.seg.name || 'Downtown Toronto';
             speedLimit = snapped.seg.isElevated ? 100 : snapped.seg.isRamp ? 60 : 50;
           }
+        }
+
+        const kmhNow = Math.abs(speed) * 3.6;
+        if (kmhNow > speedLimit + 22 && speedTicketCooldown <= 0) {
+          speedTicketCooldown = 7.5;
+          addDemerits(3, `Stunt Speeding ${Math.round(kmhNow)} km/h`);
         }
 
         carX = nextX;
@@ -522,47 +595,76 @@ export default function Home() {
       } else {
         const moveF = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
         const turn = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
-        footYaw += turn * 2.8 * dt;
-        const walkVel = moveF * 6.8;
+        footYaw += turn * 2.85 * dt;
+        const walkVel = moveF * 7.0;
         footX += Math.sin(footYaw) * walkVel * dt;
         footZ += Math.cos(footYaw) * walkVel * dt;
 
         if (corridors.length > 0) {
           const snapped = clampToCorridors(footX, footZ, footY, corridors);
           if (snapped) {
-            footY += (snapped.y + 0.02 - footY) * Math.min(1, dt * 14);
+            footY += (snapped.y - footY) * Math.min(1, dt * 14);
             streetName = snapped.seg.name || 'Downtown Toronto';
           }
         }
 
         playerHuman.root.position.set(footX, footY, footZ);
         playerHuman.root.rotation.y = footYaw;
-        if (punchTimer > 0) punchTimer -= dt;
-        playerHuman.animate(dt, Math.abs(walkVel), punchTimer > 0);
+        if (moveTimer > 0) {
+          moveTimer = Math.max(0, moveTimer - dt);
+        } else {
+          activeMove = 'none';
+        }
+        const progress = moveDuration > 0 ? 1 - moveTimer / moveDuration : 0;
+        playerHuman.animate(dt, Math.abs(walkVel), activeMove, progress);
       }
 
-      // Animate Torontomans wandering & fighting
+      // Auto-proximity Toronto street chatter + hostile AI
+      const refX = modeRef.current === 'foot' ? footX : carX;
+      const refZ = modeRef.current === 'foot' ? footZ : carZ;
+
       for (const p of peds) {
         if (p.cooldown > 0) p.cooldown -= dt;
+        if (p.spokenRecently > 0) p.spokenRecently -= dt;
+
+        const dx = refX - p.x;
+        const dz = refZ - p.z;
+        const dist = Math.hypot(dx, dz);
+
+        // Automatic ambient conversation when walking close to Torontomans
+        if (
+          modeRef.current === 'foot' &&
+          dist < 6.5 &&
+          ambientVoiceCooldown <= 0 &&
+          p.spokenRecently <= 0 &&
+          !activeNpcRef.current
+        ) {
+          ambientVoiceCooldown = 7.5;
+          p.spokenRecently = 25;
+          setSubtitle({ speaker: p.profile.name, text: p.profile.ambientLine });
+          void playTorontoVoice(p.profile.ambientLine, voiceRef.current);
+        }
+
         if (p.hostile && modeRef.current === 'foot') {
-          const dx = footX - p.x;
-          const dz = footZ - p.z;
-          const dist = Math.hypot(dx, dz);
           if (dist > 1.5) {
             p.x += (dx / dist) * 4.5 * dt;
             p.z += (dz / dist) * 4.5 * dt;
             p.yaw = Math.atan2(dx, dz);
             p.human.root.position.set(p.x, p.y, p.z);
             p.human.root.rotation.y = p.yaw;
-            p.human.animate(dt, 4.5, false);
+            p.human.animate(dt, 4.5, 'none', 0);
           } else {
-            p.human.animate(dt, 0, p.cooldown > 1.1);
+            const npcSwing = p.cooldown > 1.05;
+            p.human.animate(dt, 0, npcSwing ? 'hook' : 'none', npcSwing ? (1.4 - p.cooldown) / 0.35 : 0);
             if (p.cooldown <= 0) {
-              p.cooldown = 1.5;
+              p.cooldown = 1.45;
               setLife((prev) => {
                 const next = Math.max(0, prev - 14);
                 if (next <= 0) {
-                  setToast('KO’d! Respawned at St. Mike’s • Life restored');
+                  setSubtitle({
+                    speaker: 'St. Michael’s Hospital',
+                    text: 'You got knocked out downtown — discharged with full 100 HP!',
+                  });
                   footX = carX;
                   footZ = carZ;
                   p.hostile = false;
@@ -578,13 +680,12 @@ export default function Home() {
           p.z += Math.cos(p.yaw) * p.walkSpeed * dt;
           p.human.root.position.set(p.x, p.y, p.z);
           p.human.root.rotation.y = p.yaw;
-          p.human.animate(dt, p.walkSpeed, false);
+          p.human.animate(dt, p.walkSpeed, 'none', 0);
         } else {
-          p.human.animate(dt, 0, false);
+          p.human.animate(dt, 0, 'none', 0);
         }
       }
 
-      // Camera follow
       const targetX = modeRef.current === 'driving' ? carX : footX;
       const targetY = modeRef.current === 'driving' ? carY + 1.4 : footY + 1.55;
       const targetZ = modeRef.current === 'driving' ? carZ : footZ;
@@ -668,28 +769,91 @@ export default function Home() {
         showMinimap={showMinimap}
       />
 
-      {/* Life & Respect bars */}
-      <div className="pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col gap-1.5 rounded-xl border border-white/15 bg-zinc-950/80 px-3.5 py-2.5 text-xs text-white backdrop-blur">
+      {/* Life, Respect & Demerit Points HUD */}
+      <div className="fixed bottom-4 left-4 z-20 flex flex-col gap-1.5 rounded-xl border border-white/15 bg-zinc-950/85 px-3.5 py-2.5 text-xs text-white backdrop-blur">
         <div className="flex items-center justify-between gap-4">
           <span className="font-semibold text-emerald-300">LIFE</span>
           <span>{life}/100</span>
         </div>
-        <div className="h-2 w-44 overflow-hidden rounded-full bg-white/15">
+        <div className="h-2 w-48 overflow-hidden rounded-full bg-white/15">
           <div className="h-full bg-emerald-400 transition-all" style={{ width: `${life}%` }} />
         </div>
-        <div className="mt-1 flex items-center justify-between gap-4">
+
+        <div className="mt-0.5 flex items-center justify-between gap-4">
           <span className="font-semibold text-amber-300">RESPECT</span>
           <span>{respect}/100</span>
         </div>
-        <div className="h-2 w-44 overflow-hidden rounded-full bg-white/15">
+        <div className="h-2 w-48 overflow-hidden rounded-full bg-white/15">
           <div className="h-full bg-amber-400 transition-all" style={{ width: `${respect}%` }} />
         </div>
-        <div className="mt-1 text-[11px] text-zinc-300">
-          {mode === 'ttc' ? 'RIDING TTC' : mode === 'foot' ? 'ON FOOT' : 'DRIVING'} • {toast}
+
+        <div className="mt-0.5 flex items-center justify-between gap-4">
+          <span className="font-semibold text-rose-400">DEMERITS</span>
+          <span>{impoundSec > 0 ? `IMPOUNDED (${impoundSec}s)` : `${demerits}/15 PTS`}</span>
+        </div>
+        <div className="h-2 w-48 overflow-hidden rounded-full bg-white/15">
+          <div
+            className="h-full bg-rose-500 transition-all"
+            style={{ width: `${impoundSec > 0 ? (impoundSec / 60) * 100 : (demerits / 15) * 100}%` }}
+          />
+        </div>
+
+        <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-zinc-300">
+          <span>F: Foot/TTC • E: Talk • J/K: Combo • V: Voices</span>
+          <button
+            onClick={() => setShowVoiceDrawer((v) => !v)}
+            className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-white/20"
+          >
+            VOICE
+          </button>
         </div>
       </div>
 
-      {/* Toronto NPC Dialogue Box */}
+      {/* Saved Repo Voice Pack & ElevenLabs Picker */}
+      {showVoiceDrawer && (
+        <div className="fixed top-20 left-4 z-30 w-80 rounded-2xl border border-white/20 bg-zinc-950/95 p-4 text-xs text-white shadow-xl backdrop-blur">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-sky-300">TORONTO VOICE PACK (REPO SAVED)</span>
+            <button onClick={() => setShowVoiceDrawer(false)} className="text-zinc-400 hover:text-white">
+              ✕
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-zinc-400">
+            Drop custom MP3s into <code className="text-zinc-200">public/voices/</code> or set{' '}
+            <code className="text-zinc-200">ELEVENLABS_API_KEY</code> in <code className="text-zinc-200">.env.local</code>.
+          </p>
+          <div className="mt-2.5 flex flex-col gap-1.5">
+            {voicePack.voices.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => {
+                  setSelectedVoiceId(v.id);
+                  voiceRef.current = v.id;
+                  void playTorontoVoice('Nyeah eh crodie, voice pack locked in!', v.id);
+                }}
+                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left ${
+                  selectedVoiceId === v.id
+                    ? 'border-sky-400 bg-sky-500/20 text-white'
+                    : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
+                }`}
+              >
+                <span>{v.label}</span>
+                <span className="text-[10px] text-sky-300">{selectedVoiceId === v.id ? 'ACTIVE' : 'TEST'}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Movie-Style Subtitle Bar */}
+      {subtitle && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-30 max-w-xl -translate-x-1/2 rounded-xl border border-white/15 bg-black/80 px-5 py-2.5 text-center text-sm text-white shadow-lg backdrop-blur">
+          <span className="mr-2 font-bold text-amber-300">{subtitle.speaker}:</span>
+          <span className="text-zinc-100">“{subtitle.text}”</span>
+        </div>
+      )}
+
+      {/* Interactive Toronto Convo Box */}
       {activeNpc && (
         <div className="fixed bottom-4 right-4 z-30 w-80 rounded-2xl border border-white/20 bg-zinc-950/90 p-4 text-sm text-white shadow-xl backdrop-blur">
           <div className="flex items-center justify-between">
@@ -700,22 +864,12 @@ export default function Home() {
               </div>
             </div>
             <button
-              onClick={() => {
-                setActiveNpc(null);
-                setNpcReply(null);
-              }}
+              onClick={() => setActiveNpc(null)}
               className="rounded px-2 py-0.5 text-xs text-zinc-400 hover:bg-white/10 hover:text-white"
             >
               ESC
             </button>
           </div>
-
-          <p className="mt-2.5 text-zinc-100">“{activeNpc.greeting}”</p>
-          {npcReply && (
-            <p className="mt-2 rounded-lg bg-white/10 px-3 py-2 text-xs text-amber-200">
-              {npcReply}
-            </p>
-          )}
 
           <div className="mt-3 flex flex-col gap-1.5">
             {activeNpc.options.map((opt) => (

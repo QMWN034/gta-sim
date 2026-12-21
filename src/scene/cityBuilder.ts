@@ -240,7 +240,7 @@ export function buildCityMeshes(params: {
 
   // Intersection pads
   for (const n of params.intersections) {
-    const padMat = new THREE.MeshStandardMaterial({ color: "#1c2129", roughness: 0.92, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -3 });
+    const padMat = new THREE.MeshStandardMaterial({ color: "#1c2129", roughness: 0.92, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2 });
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(22, 22).rotateX(-Math.PI / 2), padMat);
     pad.position.set(n.x, n.y + 0.06, n.z);
     group.add(pad);
@@ -278,7 +278,7 @@ export function buildCityMeshes(params: {
     const len = Math.hypot(w.bx - w.ax, w.bz - w.az);
     if (len < 2) continue;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.25, len), wallMat);
-    mesh.position.set((w.ax + w.bx) * 0.5, w.y + 0.62, (w.az + w.bz) * 0.5);
+    mesh.position.set((w.ax + w.bx) * 0.5, w.y + 0.585, (w.az + w.bz) * 0.5);
     mesh.rotation.y = Math.atan2(w.bx - w.ax, w.bz - w.az);
     group.add(mesh);
   }
@@ -323,7 +323,7 @@ export function buildCityMeshes(params: {
       emissive: new THREE.Color('#fef3c7'),
       emissiveMap: tex,
       emissiveIntensity: 0.06,
-      roughness: 0.62,
+      roughness: 0.585,
       metalness: 0.35,
     });
   });

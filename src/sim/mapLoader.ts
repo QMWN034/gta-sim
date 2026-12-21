@@ -1,6 +1,6 @@
 export interface BakedRoad {
   id: number;
-  name?: string;
+  name: string;
   type?: string;
   lanes?: number;
   oneway?: boolean;
@@ -12,7 +12,8 @@ export interface BakedRoad {
 export interface BakedBuilding {
   id?: number | string;
   height?: number;
-  footprint: [number, number][];
+  footprint?: [number, number][];
+  pts?: [number, number][];
 }
 
 export interface BakedMapData {
@@ -31,9 +32,9 @@ export interface RoadCorridor {
   name: string;
   type: string;
   lanes: number;
+  oneway: boolean;
   isElevated: boolean;
   isRamp: boolean;
-  oneway: boolean;
 }
 
 export async function loadBakedMap(url: string): Promise<BakedMapData> {
@@ -63,7 +64,12 @@ export function clampToCorridors(
     const cz = seg.az + vz * u;
     const dist = Math.hypot(x - cx, z - cz);
     const y = seg.yStart + (seg.yEnd - seg.yStart) * u;
-    const layerPenalty = seg.isRamp ? 0 : Math.abs(y - refY) * 3.0;
+
+    // Smooth layer hysteresis: keep ramps accessible from both ground & elevated deck,
+    // while preventing ground roads from snapping you down mid-bridge
+    const yDiff = Math.abs(y - refY);
+    if (!seg.isRamp && yDiff > 4.2) continue;
+    const layerPenalty = seg.isRamp ? yDiff * 0.35 : yDiff * 2.5;
     const score = dist + layerPenalty;
 
     if (score < bestScore) {
@@ -74,7 +80,7 @@ export function clampToCorridors(
 
   if (!best) return null;
 
-  const maxHalfW = Math.max(1.5, best.seg.halfW - 0.8);
+  const maxHalfW = Math.max(2.2, best.seg.halfW - 0.65);
   if (best.dist > maxHalfW) {
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {
