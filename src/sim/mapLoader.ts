@@ -45,7 +45,8 @@ export function clampToCorridors(
   x: number,
   z: number,
   refY: number,
-  corridors: RoadCorridor[]
+  corridors: RoadCorridor[],
+  extraCornerRadius = 0
 ) {
   if (!corridors.length) return null;
 
@@ -73,7 +74,8 @@ export function clampToCorridors(
 
   if (!best) return null;
 
-  const maxHalfW = Math.max(1.5, best.seg.halfW - 0.8);
+  const cornerBonus = best.seg.isElevated ? 0 : extraCornerRadius;
+  const maxHalfW = Math.max(1.8, best.seg.halfW - 0.6 + cornerBonus);
   if (best.dist > maxHalfW) {
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {

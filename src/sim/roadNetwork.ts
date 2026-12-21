@@ -1,10 +1,24 @@
 import type { BakedRoad, RoadCorridor } from '@/sim/mapLoader';
 
+export interface WallSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  y: number;
+}
+
+export interface TurnFillet {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 export interface CleanRoadResult {
   roads: BakedRoad[];
   corridors: RoadCorridor[];
-  walls: Array<{ ax: number; az: number; bx: number; bz: number; y: number }>;
-  turnFillets: Array<{ x: number; z: number; radius: number }>;
+  walls: WallSegment[];
+  turnFillets: TurnFillet[];
 }
 
 function polylineLength(pts: [number, number][]): number {
@@ -23,28 +37,25 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     }
   }
 
-  const isNearElevated = (pts: [number, number][]) => {
-    const ends = [pts[0], pts[pts.length - 1]];
-    return ends.some(([x, z]) =>
-      elevatedAnchors.some(([ex, ez]) => Math.hypot(x - ex, z - ez) < 55)
+  const isNearElevated = (pts: [number, number][]) =>
+    [pts[0], pts[pts.length - 1]].some(([x, z]) =>
+      elevatedAnchors.some(([ex, ez]) => Math.hypot(x - ex, z - ez) < 65)
     );
-  };
 
-  // 1. Filter out ghost ramps & duplicate parallel Gardiner stubs
+  // 1. Prune ghost ramps & duplicate parallel Gardiner stubs
   const seenCorridorKeys = new Set<string>();
   const roads: BakedRoad[] = [];
 
   for (const r of rawRoads) {
     if (!r.points || r.points.length < 2) continue;
+    if (['service', 'footway', 'cycleway', 'path', 'steps'].includes(r.type)) continue;
+
     const isLink = r.type.endsWith('_link');
     const len = polylineLength(r.points);
-
-    if (isLink && (len < 45 || !isNearElevated(r.points))) {
-      continue; // ghost ramp
-    }
+    if (isLink && (len < 45 || !isNearElevated(r.points))) continue;
 
     const mid = r.points[Math.floor(r.points.length / 2)];
-    const bucket = r.elevation > 2 ? 28 : 14;
+    const bucket = r.elevation > 2 ? 32 : 16;
     const key = `${r.elevation > 2 ? 'E' : 'G'}:${isLink ? 'L' : 'M'}:${Math.round(mid[0] / bucket)}:${Math.round(mid[1] / bucket)}:${r.oneway ? 1 : 0}`;
     if (!isLink && seenCorridorKeys.has(key)) continue;
     seenCorridorKeys.add(key);
@@ -52,14 +63,14 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     roads.push(r);
   }
 
-  // 2. Build corridors + deduplicated, non-overlapping Gardiner walls
+  // 2. Build corridors + bridge gaps along elevated Gardiner deck
   const corridors: RoadCorridor[] = [];
-  const walls: Array<{ ax: number; az: number; bx: number; bz: number; y: number }> = [];
+  const elevatedPts: Array<{ x: number; z: number; y: number }> = [];
 
   for (const r of roads) {
     const isRamp = r.type.endsWith('_link');
     const isElevated = r.elevation > 2 && !isRamp;
-    const halfW = isElevated ? 10.5 : isRamp ? 5.6 : Math.max(4.5, (r.width || 10) * 0.55);
+    const halfW = isElevated ? 10.5 : isRamp ? 5.6 : Math.max(4.8, (r.width || 10) * 0.56);
     const pts = r.points;
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -79,58 +90,94 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
         yStart,
         yEnd,
         halfW,
-        name: isElevated ? 'Gardiner Expressway' : isRamp ? 'Gardiner Ramp' : r.name,
+        name: isElevated ? 'Gardiner Expressway' : isRamp ? 'Gardiner Ramp' : r.name || 'Downtown Toronto',
         isElevated,
         isRamp,
       });
 
-      // Sparse barrier walls only on main elevated deck, skipping merges/intersections
-      if (isElevated && i % 5 === 0 && segLen >= 6) {
-        const dx = (bx - ax) / segLen;
-        const dz = (bz - az) / segLen;
-        const px = -dz;
-        const pz = dx;
-        const wallHalf = Math.min(14, segLen * 1.6);
-
-        for (const side of [-1, 1]) {
-          const wx = (ax + bx) * 0.5 + px * side * (halfW - 0.35);
-          const wz = (az + bz) * 0.5 + pz * side * (halfW - 0.35);
-          const wy = (yStart + yEnd) * 0.5;
-
-          const crossesAnother = corridors.some((other) => {
-            if (other.isRamp || Math.abs(other.yStart - wy) > 3.5) return false;
-            const vx = other.bx - other.ax;
-            const vz = other.bz - other.az;
-            const l2 = vx * vx + vz * vz || 1;
-            const u = Math.max(0, Math.min(1, ((wx - other.ax) * vx + (wz - other.az) * vz) / l2));
-            const d = Math.hypot(wx - (other.ax + vx * u), wz - (other.az + vz * u));
-            return d < other.halfW * 0.72 && Math.abs(dx * (vx / Math.sqrt(l2)) + dz * (vz / Math.sqrt(l2))) < 0.82;
-          });
-
-          if (!crossesAnother) {
-            walls.push({
-              ax: wx - dx * wallHalf,
-              az: wz - dz * wallHalf,
-              bx: wx + dx * wallHalf,
-              bz: wz + dz * wallHalf,
-              y: wy,
-            });
-          }
-        }
+      if (isElevated && i % 4 === 0) {
+        elevatedPts.push({ x: (ax + bx) * 0.5, z: (az + bz) * 0.5, y: (yStart + yEnd) * 0.5 });
       }
     }
   }
 
-  // 3. Curved right-turn fillet zones at ground-level road crossings
-  const turnFillets: Array<{ x: number; z: number; radius: number }> = [];
-  const groundSegs = corridors.filter((c) => !c.isElevated && !c.isRamp);
-  for (let i = 0; i < groundSegs.length; i += 3) {
-    const a = groundSegs[i];
-    for (let j = i + 6; j < Math.min(groundSegs.length, i + 45); j += 3) {
-      const b = groundSegs[j];
-      const d = Math.hypot(a.bx - b.ax, a.bz - b.az);
-      if (d < 8) {
-        turnFillets.push({ x: (a.bx + b.ax) * 0.5, z: (a.bz + b.az) * 0.5, radius: 9.5 });
+  // Connect nearby elevated segments across small OSM splits/gaps
+  for (let i = 0; i < elevatedPts.length; i++) {
+    const a = elevatedPts[i];
+    for (let j = i + 1; j < elevatedPts.length; j++) {
+      const b = elevatedPts[j];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      if (d > 24 && d < 95 && Math.abs(b.y - a.y) < 2.5) {
+        corridors.push({
+          ax: a.x,
+          az: a.z,
+          bx: b.x,
+          bz: b.z,
+          yStart: a.y,
+          yEnd: b.y,
+          halfW: 10.5,
+          name: 'Gardiner Expressway',
+          isElevated: true,
+          isRamp: false,
+        });
+        break;
+      }
+    }
+  }
+
+  // 3. Spaced, non-overlapping Gardiner walls (capped to avoid 12k wall spam)
+  const walls: WallSegment[] = [];
+  for (let i = 0; i < corridors.length && walls.length < 480; i++) {
+    const c = corridors[i];
+    if (!c.isElevated || i % 7 !== 0) continue;
+
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz);
+    if (len < 6) continue;
+
+    const ux = dx / len;
+    const uz = dz / len;
+    const px = -uz;
+    const pz = ux;
+    const halfLen = Math.min(13, len * 1.4);
+    const wy = (c.yStart + c.yEnd) * 0.5;
+
+    for (const side of [-1, 1]) {
+      const wx = (c.ax + c.bx) * 0.5 + px * side * (c.halfW - 0.35);
+      const wz = (c.az + c.bz) * 0.5 + pz * side * (c.halfW - 0.35);
+
+      const crossesDeck = corridors.some((other) => {
+        if (other === c || other.isRamp || Math.abs(other.yStart - wy) > 3.5) return false;
+        const vx = other.bx - other.ax;
+        const vz = other.bz - other.az;
+        const l2 = vx * vx + vz * vz || 1;
+        const u = Math.max(0, Math.min(1, ((wx - other.ax) * vx + (wz - other.az) * vz) / l2));
+        const d = Math.hypot(wx - (other.ax + vx * u), wz - (other.az + vz * u));
+        return d < other.halfW * 0.75;
+      });
+
+      if (!crossesDeck) {
+        walls.push({
+          ax: wx - ux * halfLen,
+          az: wz - uz * halfLen,
+          bx: wx + ux * halfLen,
+          bz: wz + uz * halfLen,
+          y: wy,
+        });
+      }
+    }
+  }
+
+  // 4. Curved right-turn fillet zones on ground streets
+  const turnFillets: TurnFillet[] = [];
+  const ground = corridors.filter((c) => !c.isElevated && !c.isRamp);
+  for (let i = 0; i < ground.length && turnFillets.length < 320; i += 4) {
+    const a = ground[i];
+    for (let j = i + 8; j < Math.min(ground.length, i + 40); j += 4) {
+      const b = ground[j];
+      if (Math.hypot(a.bx - b.ax, a.bz - b.az) < 9) {
+        turnFillets.push({ x: (a.bx + b.ax) * 0.5, z: (a.bz + b.az) * 0.5, radius: 11.5 });
         break;
       }
     }

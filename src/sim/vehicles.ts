@@ -1,121 +1,126 @@
 export type VehicleId = 'coupe' | 'ev_perf' | 'sedan' | 'suv';
+export type TimeOfDay = 'sunrise' | 'day' | 'sunset' | 'night';
 
 export interface VehicleSpec {
   id: VehicleId;
-  name: string;
+  label: string;
   accel: number;
-  maxSpeed: number; // m/s
+  maxSpeed: number;
   turnRate: number;
-  bodyColor: string;
-  accentColor: string;
   length: number;
   width: number;
   height: number;
+  bodyColor: string;
+  accentColor: string;
 }
 
 export const PLAYER_VEHICLES: Record<VehicleId, VehicleSpec> = {
   coupe: {
     id: 'coupe',
-    name: '911-Style Coupe',
-    accel: 19,
-    maxSpeed: 54,
-    turnRate: 2.35,
-    bodyColor: '#d4d4d8',
+    label: 'Sport Coupe',
+    accel: 22,
+    maxSpeed: 58,
+    turnRate: 2.4,
+    length: 4.35,
+    width: 1.88,
+    height: 1.26,
+    bodyColor: '#e4e4e7',
     accentColor: '#18181b',
-    length: 4.4,
-    width: 1.9,
-    height: 1.25,
   },
   ev_perf: {
     id: 'ev_perf',
-    name: 'Model Y Perf',
-    accel: 22,
-    maxSpeed: 50,
-    turnRate: 2.15,
+    label: 'EV Perf',
+    accel: 25,
+    maxSpeed: 52,
+    turnRate: 2.2,
+    length: 4.72,
+    width: 1.96,
+    height: 1.56,
     bodyColor: '#f8fafc',
     accentColor: '#0f172a',
-    length: 4.75,
-    width: 1.98,
-    height: 1.6,
   },
   sedan: {
     id: 'sedan',
-    name: 'City Sedan',
-    accel: 14,
-    maxSpeed: 42,
-    turnRate: 2.0,
+    label: 'City Sedan',
+    accel: 16,
+    maxSpeed: 44,
+    turnRate: 2.05,
+    length: 4.58,
+    width: 1.84,
+    height: 1.4,
     bodyColor: '#64748b',
     accentColor: '#1e293b',
-    length: 4.6,
-    width: 1.85,
-    height: 1.42,
   },
   suv: {
     id: 'suv',
-    name: 'Harbour SUV',
-    accel: 13,
-    maxSpeed: 40,
-    turnRate: 1.8,
+    label: 'SUV',
+    accel: 15,
+    maxSpeed: 42,
+    turnRate: 1.88,
+    length: 4.86,
+    width: 2.0,
+    height: 1.72,
     bodyColor: '#27272a',
     accentColor: '#52525b',
-    length: 4.9,
-    width: 2.02,
-    height: 1.76,
   },
 };
 
-export type TimeOfDay = 'sunrise' | 'day' | 'sunset' | 'night';
-
-export interface LightingPreset {
-  sky: string;
-  fog: string;
-  fogDensity: number;
-  sunColor: string;
-  sunIntensity: number;
-  sunPos: [number, number, number];
-  ambientIntensity: number;
-  headlightIntensity: number;
-}
-
-export const TIME_PRESETS: Record<TimeOfDay, LightingPreset> = {
+export const TIME_PRESETS: Record<
+  TimeOfDay,
+  {
+    sky: string;
+    fog: string;
+    fogDensity: number;
+    sunColor: string;
+    sunIntensity: number;
+    sunPos: [number, number, number];
+    ambientIntensity: number;
+    headlightIntensity: number;
+    windowGlow: number;
+  }
+> = {
   sunrise: {
-    sky: '#3b2f4a',
+    sky: '#3c2d4a',
     fog: '#c97a63',
-    fogDensity: 0.0014,
+    fogDensity: 0.001,
     sunColor: '#ff9e6d',
-    sunIntensity: 1.8,
-    sunPos: [260, 95, -220],
-    ambientIntensity: 0.65,
+    sunIntensity: 1.9,
+    sunPos: [280, 110, -220],
+    ambientIntensity: 0.72,
     headlightIntensity: 1.4,
+    windowGlow: 0.65,
   },
   day: {
     sky: '#7aa7d9',
-    fog: '#b8d0e8',
-    fogDensity: 0.0009,
+    fog: '#bfd5ea',
+    fogDensity: 0.0007,
     sunColor: '#fffbeb',
-    sunIntensity: 2.6,
-    sunPos: [180, 320, 140],
-    ambientIntensity: 1.05,
-    headlightIntensity: 0.2,
+    sunIntensity: 2.7,
+    sunPos: [190, 320, 150],
+    ambientIntensity: 1.12,
+    headlightIntensity: 0.15,
+    windowGlow: 0.12,
   },
   sunset: {
-    sky: '#241936',
-    fog: '#b85446',
-    fogDensity: 0.0015,
+    sky: '#221833',
+    fog: '#b65448',
+    fogDensity: 0.0012,
     sunColor: '#fb7185',
-    sunIntensity: 1.6,
-    sunPos: [-280, 75, -180],
-    ambientIntensity: 0.55,
-    headlightIntensity: 2.0,
+    sunIntensity: 1.75,
+    sunPos: [-280, 85, -190],
+    ambientIntensity: 0.62,
+    headlightIntensity: 2.2,
+    windowGlow: 0.75,
   },
   night: {
     sky: '#070b14',
     fog: '#0d1526',
-    fogDensity: 0.0018,
+    fogDensity: 0.0015,
     sunColor: '#93c5fd',
-    sunIntensity: 0.55,
+    sunIntensity: 0.65,
     sunPos: [-120, 210, -160],
-    ambientIntensity: 0.35,
-    headlightIntensity: 3.4,
+    ambientIntensity: 0.4,
+    headlightIntensity: 3.5,
+    windowGlow: 1.2,
   },
 };
