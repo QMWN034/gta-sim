@@ -9,6 +9,33 @@ import { buildDetailedVehicle } from '@/scene/vehiclesMesh';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
 import { SimControlsHud } from '@/components/SimControlsHud';
 
+function makeLaneTexture(isHighway: boolean) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = isHighway ? '#252c37' : '#202630';
+  ctx.fillRect(0, 0, 256, 512);
+  ctx.fillStyle = isHighway ? '#facc15' : '#94a3b8';
+  ctx.fillRect(8, 0, 5, 512);
+  ctx.fillRect(243, 0, 5, 512);
+  if (!isHighway) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(124, 0, 3, 512);
+    ctx.fillRect(130, 0, 3, 512);
+  }
+  ctx.fillStyle = '#f8fafc';
+  for (const x of [66, 190]) {
+    for (let y = 0; y < 512; y += 64) ctx.fillRect(x, y + 10, 4, 34);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 10);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export default function Home() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const turnFilletsRef = useRef<TurnFillet[]>([]);
@@ -58,7 +85,7 @@ export default function Home() {
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(5200, 5200).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#141c24', roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ color: '#1f2d27', roughness: 0.95 })
     );
     ground.position.y = -0.2;
     scene.add(ground);
@@ -85,16 +112,12 @@ export default function Home() {
     let corridors: RoadCorridor[] = [];
     const npcs: Array<{ mesh: THREE.Group; pts: [number, number][]; seg: number; t: number; speed: number; y: number }> = [];
 
-    const roadMat = new THREE.MeshStandardMaterial({
-      color: '#232a34',
-      roughness: 0.86,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
+    const streetMat = new THREE.MeshStandardMaterial({ map: makeLaneTexture(false), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
+    const highwayMat = new THREE.MeshStandardMaterial({ map: makeLaneTexture(true), roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+    const roadMat = streetMat;
     const wallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.78 });
     const curbMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
-    const bldgMats = ['#1e293b', '#27272a', '#334155', '#1f2937'].map(
+    const bldgMats = ['#3b526b', '#5c5346', '#2f4858', '#4a5568', '#6b4f3b'].map(
       (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.25 })
     );
 
@@ -134,7 +157,7 @@ export default function Home() {
           geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
           geo.setIndex(idx);
           geo.computeVertexNormals();
-          scene.add(new THREE.Mesh(geo, roadMat));
+          scene.add(new THREE.Mesh(geo, r.elevation > 2 ? highwayMat : streetMat));
 
           if (pts.length >= 3 && npcs.length < 220) {
             const spec = PLAYER_VEHICLES[npcs.length % 2 === 0 ? 'sedan' : 'suv'];

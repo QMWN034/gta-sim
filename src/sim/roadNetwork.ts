@@ -101,30 +101,6 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
     }
   }
 
-  // Connect nearby elevated segments across small OSM splits/gaps
-  for (let i = 0; i < elevatedPts.length; i++) {
-    const a = elevatedPts[i];
-    for (let j = i + 1; j < elevatedPts.length; j++) {
-      const b = elevatedPts[j];
-      const d = Math.hypot(b.x - a.x, b.z - a.z);
-      if (d > 24 && d < 95 && Math.abs(b.y - a.y) < 2.5) {
-        corridors.push({
-          ax: a.x,
-          az: a.z,
-          bx: b.x,
-          bz: b.z,
-          yStart: a.y,
-          yEnd: b.y,
-          halfW: 10.5,
-          name: 'Gardiner Expressway',
-          isElevated: true,
-          isRamp: false,
-        });
-        break;
-      }
-    }
-  }
-
   // 3. Spaced, non-overlapping Gardiner walls (capped to avoid 12k wall spam)
   const walls: WallSegment[] = [];
   for (let i = 0; i < corridors.length && walls.length < 480; i++) {
