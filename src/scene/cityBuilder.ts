@@ -200,12 +200,13 @@ export function buildCityMeshes(params: {
           const mx = (x + next[0]) * 0.5;
           const mz = (z + next[1]) * 0.5;
           const segLen = Math.max(4, Math.hypot(next[0] - x, next[1] - z));
-          const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.04, 1.35, segLen), concreteDeckMat);
-          slab.position.set(mx, y - 0.72, mz);
+          const slabH = isRamp ? 0.75 : 1.35;
+          const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * (isRamp ? 1.18 : 2.02), slabH, segLen + 0.6), concreteDeckMat);
+          slab.position.set(mx, y - slabH * 0.5 - 0.06, mz);
           slab.rotation.y = Math.atan2(next[0] - x, next[1] - z);
           group.add(slab);
 
-          if (i % 4 === 0 && y > 5) {
+          if (!isRamp && i % 6 === 0 && y > 6.5 && segLen > 6) {
             const pierH = Math.max(2, y - 1.35);
             const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, pierH, 8), pillarMat);
             pier.position.set(mx, pierH * 0.5, mz);
@@ -318,7 +319,7 @@ export function buildCityMeshes(params: {
       map: tex,
       emissive: new THREE.Color('#fef3c7'),
       emissiveMap: tex,
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.06,
       roughness: 0.62,
       metalness: 0.35,
     });
