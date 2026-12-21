@@ -1,5 +1,6 @@
 'use client';
 
+import { clampToCorridors, loadBakedMap, type RoadCorridor } from '@/sim/mapLoader';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -573,59 +574,6 @@ function SpeedometerCluster({
   );
 }
 
-function clampToRoadSurface(
-  x: number,
-  z: number,
-  refY: number,
-  segments: Array<{
-    ax: number;
-    az: number;
-    bx: number;
-    bz: number;
-    yStart: number;
-    yEnd: number;
-    halfW: number;
-    isElevated?: boolean;
-    isRamp?: boolean;
-    name?: string;
-  }>
-) {
-  let best = null;
-  let bestScore = Infinity;
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    const vx = seg.bx - seg.ax;
-    const vz = seg.bz - seg.az;
-    const lenSq = vx * vx + vz * vz || 1e-6;
-    const u = Math.max(0, Math.min(1, ((x - seg.ax) * vx + (z - seg.az) * vz) / lenSq));
-    const cx = seg.ax + vx * u;
-    const cz = seg.az + vz * u;
-    const dx = x - cx;
-    const dz = z - cz;
-    const dist = Math.hypot(dx, dz);
-    const y = seg.yStart + (seg.yEnd - seg.yStart) * u;
-    const layerDiff = seg.isRamp ? 0 : Math.abs(y - refY) * 3.0;
-    const score = dist + layerDiff;
-    if (score < bestScore) {
-      bestScore = score;
-      best = { cx, cz, dist, y, seg };
-    }
-  }
-  if (!best) return null;
-  const maxAllowed = Math.max(1.2, best.seg.halfW - 0.85);
-  if (best.dist > maxAllowed) {
-    const scale = maxAllowed / Math.max(best.dist, 1e-5);
-    return {
-      x: best.cx + (x - best.cx) * scale,
-      z: best.cz + (z - best.cz) * scale,
-      y: best.y,
-      clamped: true,
-      seg: best.seg,
-    };
-  }
-  return { x, z, y: best.y, clamped: false, seg: best.seg };
-}
-
 export default function Home() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const radarRef = useRef<HTMLCanvasElement | null>(null);
@@ -860,9 +808,7 @@ export default function Home() {
       return false;
     };
 
-    fetch('/maps/downtown-core.json')
-      .then((res) => res.json() as Promise<MapData>)
-      .then((data) => {
+    loadBakedMap('/maps/downtown-core.json').then((data) => {
         if (disposed) return;
 
         const wallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.78 });
@@ -1395,6 +1341,15 @@ export default function Home() {
         speed *= -0.2;
       }
 
+      if (typeof roadSamples !== "undefined" && roadSamples.length > 0) {
+        const snapped = clampToCorridors(nextX, nextZ, currentY, roadSamples as unknown as RoadCorridor[]);
+        if (snapped) {
+          nextX = snapped.x;
+          nextZ = snapped.z;
+          currentY += (snapped.y + 0.12 - currentY) * Math.min(1, dt * 14);
+          if (snapped.clamped) speed *= 0.45;
+        }
+      }
       car.position.set(nextX, currentY, nextZ);
       car.rotation.y = heading + driftAngle;
       playerRig.bodyGroup.rotation.x = -pitch * 0.55;
