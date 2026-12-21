@@ -3,20 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { clampToCorridors, loadBakedMap, type RoadCorridor } from '@/sim/mapLoader';
-import { sanitizeRoadNetwork, type TurnFillet } from '@/sim/roadNetwork';
-import { PLAYER_VEHICLES, TIME_PRESETS, TimeOfDay, VehicleId } from '@/sim/vehicles';
-import { buildDetailedVehicle } from '@/scene/vehiclesMesh';
-import { buildTorontoDistrict } from '@/scene/torontoDistrict';
-import { buildCityMeshes } from '@/scene/cityBuilder';
-import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
-import { SimControlsHud } from '@/components/SimControlsHud';
+import { SimControlsHud, type TimeOfDay, type VehicleId } from '@/components/SimControlsHud';
+
+const CAMERA_MODES = ['CHASE', 'HOOD', 'ORBIT'] as const;
 
 export default function Home() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const turnFilletsRef = useRef<TurnFillet[]>([]);
-
   const [vehicleId, setVehicleId] = useState<VehicleId>('coupe');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('sunset');
+  const [camIdx, setCamIdx] = useState(0);
+  const [showMinimap, setShowMinimap] = useState(true);
   const [hud, setHud] = useState({
     speedKmh: 0,
     speedLimit: 50,
@@ -27,8 +23,10 @@ export default function Home() {
 
   const vehicleRef = useRef<VehicleId>(vehicleId);
   const timeRef = useRef<TimeOfDay>(timeOfDay);
+  const camIdxRef = useRef<number>(camIdx);
   vehicleRef.current = vehicleId;
   timeRef.current = timeOfDay;
+  camIdxRef.current = camIdx;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -36,109 +34,85 @@ export default function Home() {
 
     let disposed = false;
     const scene = new THREE.Scene();
-    const initPreset = TIME_PRESETS[timeRef.current];
-    scene.background = new THREE.Color(initPreset.sky);
-    scene.fog = new THREE.FogExp2(initPreset.fog, initPreset.fogDensity);
+    scene.background = new THREE.Color('#0f172a');
+    scene.fog = new THREE.FogExp2('#0f172a', 0.0014);
 
     const camera = new THREE.PerspectiveCamera(
       60,
       container.clientWidth / Math.max(1, container.clientHeight),
-      0.5,
-      2800
+      0.2,
+      2500
     );
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(renderer.domElement);
 
-    const hemiLight = new THREE.HemisphereLight('#cbd5e1', '#1e293b', 0.9);
-    const ambient = new THREE.AmbientLight('#cbd5e1', initPreset.ambientIntensity);
-    const sun = new THREE.DirectionalLight(initPreset.sunColor, initPreset.sunIntensity);
-    sun.position.set(...initPreset.sunPos);
-    scene.add(hemiLight, ambient, sun);
+    const hemi = new THREE.HemisphereLight('#cbd5e1', '#1e293b', 0.9);
+    const sun = new THREE.DirectionalLight('#fff7ed', 1.6);
+    sun.position.set(180, 240, 120);
+    scene.add(hemi, sun);
 
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(5200, 5200).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: '#1b2622', roughness: 0.95 })
     );
-    ground.position.y = -0.2;
     scene.add(ground);
 
-    const district = buildTorontoDistrict();
-    scene.add(district.group);
-
-    const carAnchor = new THREE.Group();
-    carAnchor.position.set(-22, 0.65, 185);
-    scene.add(carAnchor);
-
-    const headL = new THREE.SpotLight('#fef9c3', initPreset.headlightIntensity, 65, 0.55, 0.5, 1);
-    headL.position.set(-0.6, 0.85, 2.0);
-    headL.target.position.set(-0.6, 0.2, 22);
-    const headR = headL.clone();
-    headR.position.x = 0.6;
-    headR.target.position.x = 0.6;
-    carAnchor.add(headL, headL.target, headR, headR.target);
-
-    let activeVeh: VehicleId = vehicleRef.current;
-    let playerRig = buildDetailedVehicle(PLAYER_VEHICLES[activeVeh]);
-    carAnchor.add(playerRig.root);
+    const carGroup = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: '#f97316', metalness: 0.45, roughness: 0.35 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.05, 4.5), bodyMat);
+    body.position.y = 0.65;
+    carGroup.add(body);
+    carGroup.position.set(0, 0.7, 0);
+    scene.add(carGroup);
 
     let corridors: RoadCorridor[] = [];
-    let facadeMats: THREE.MeshStandardMaterial[] = [];
-    let assetPack: LoadedAssetPack | null = null;
-    const npcs: Array<{ mesh: THREE.Group; pts: [number, number][]; seg: number; t: number; speed: number; y: number }> = [];
+    const roadGroup = new THREE.Group();
+    scene.add(roadGroup);
 
     loadBakedMap('/maps/downtown-core.json')
       .then((data) => {
         if (disposed) return;
+        const roadMat = new THREE.MeshStandardMaterial({ color: '#27303f', roughness: 0.88 });
+        const elevMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.75 });
 
-        const clean = sanitizeRoadNetwork(data.roads);
-        corridors = clean.corridors;
-        turnFilletsRef.current = clean.turnFillets;
+        for (const r of data.roads || []) {
+          if (!r.points || r.points.length < 2) continue;
+          const elev = r.elevation ?? 0;
+          const isElevated = elev > 2;
+          const halfW = Math.max(3.5, (r.width ?? (r.lanes ?? 2) * 3.6) * 0.5);
 
-        const city = buildCityMeshes({
-          roads: clean.roads,
-          corridors: clean.corridors,
-          walls: clean.walls,
-          turnFillets: clean.turnFillets,
-          intersections: clean.intersections,
-          boundaryLocks: clean.boundaryLocks,
-          buildings: data.buildings,
-        });
-        facadeMats = city.facadeMats;
-        scene.add(city.group);
-        loadAssetPack("/models/manifest.json").then((pack) => {
-          if (disposed) {
-            pack.dispose();
-            return;
-          }
-          assetPack = pack;
-          scene.add(pack.group);
-          if (pack.hideProceduralBuildings) {
-            city.group.children.forEach((child) => {
-              if (child instanceof THREE.Mesh && child.geometry instanceof THREE.ExtrudeGeometry) {
-                child.visible = false;
-              }
+          for (let i = 0; i < r.points.length - 1; i++) {
+            const [ax, az] = r.points[i];
+            const [bx, bz] = r.points[i + 1];
+            const dx = bx - ax;
+            const dz = bz - az;
+            const len = Math.hypot(dx, dz);
+            if (len < 0.5) continue;
+            const y = isElevated ? elev : 0.12;
+
+            corridors.push({
+              ax,
+              az,
+              bx,
+              bz,
+              yStart: y,
+              yEnd: y,
+              halfW,
+              name: r.name || (isElevated ? 'Gardiner Expressway' : 'Downtown Toronto'),
+              type: r.type || 'secondary',
+              lanes: r.lanes ?? 2,
+              isElevated,
+              isRamp: r.type === 'motorway_link',
+              oneway: Boolean(r.oneway),
             });
-          }
-        });
 
-        for (const r of clean.roads) {
-          const pts = r.points;
-          if (r.elevation <= 2 && pts.length >= 3 && npcs.length < 220) {
-            const spec = PLAYER_VEHICLES[npcs.length % 2 === 0 ? 'sedan' : 'suv'];
-            const rig = buildDetailedVehicle(spec, npcs.length % 27 === 0);
-            scene.add(rig.root);
-            npcs.push({
-              mesh: rig.root,
-              pts,
-              seg: 0,
-              t: (npcs.length * 0.23) % 1,
-              speed: 12,
-              y: 0.65,
-            });
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.2, len), isElevated ? elevMat : roadMat);
+            seg.position.set((ax + bx) * 0.5, y, (az + bz) * 0.5);
+            seg.rotation.y = Math.atan2(dx, dz);
+            roadGroup.add(seg);
           }
         }
       })
@@ -146,122 +120,116 @@ export default function Home() {
 
     const keys = new Set<string>();
     const onDown = (e: KeyboardEvent) => {
-      keys.add(e.code);
-      if (e.code === 'KeyR') {
-        carAnchor.position.set(-22, 0.65, 185);
-        speed = 0;
-        heading = 0;
-      }
+      const k = e.key.toLowerCase();
+      keys.add(k);
+      if (k === 'c') setCamIdx((prev) => (prev + 1) % CAMERA_MODES.length);
+      if (k === 'm') setShowMinimap((prev) => !prev);
     };
-    const onUp = (e: KeyboardEvent) => keys.delete(e.code);
-    window.addEventListener('keydown', onDown);
-    window.addEventListener('keyup', onUp);
-
+    const onUp = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
     const onResize = () => {
       if (!container) return;
       camera.aspect = container.clientWidth / Math.max(1, container.clientHeight);
       camera.updateProjectionMatrix();
       renderer.setSize(container.clientWidth, container.clientHeight);
     };
+
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
     window.addEventListener('resize', onResize);
 
     let speed = 0;
-    let heading = 0;
-    let currentY = 0.65;
+    let yaw = 0;
+    let currentY = 0.7;
+    let vy = 0;
     let hudTimer = 0;
-    let last = performance.now();
+    let prev = performance.now();
     let raf = 0;
 
     const tick = (now: number) => {
       if (disposed) return;
       raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
 
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-
-      if (vehicleRef.current !== activeVeh) {
-        carAnchor.remove(playerRig.root);
-        activeVeh = vehicleRef.current;
-        playerRig = buildDetailedVehicle(PLAYER_VEHICLES[activeVeh]);
-        carAnchor.add(playerRig.root);
+      const tod = timeRef.current;
+      if (tod === 'day') {
+        sun.color.set('#fffbeb');
+        sun.intensity = 2.0;
+        scene.background = new THREE.Color('#38bdf8');
+      } else if (tod === 'sunset') {
+        sun.color.set('#fb923c');
+        sun.intensity = 1.5;
+        scene.background = new THREE.Color('#312e81');
+      } else {
+        sun.color.set('#93c5fd');
+        sun.intensity = 0.55;
+        scene.background = new THREE.Color('#090d16');
       }
 
-      const preset = TIME_PRESETS[timeRef.current];
-      (scene.background as THREE.Color).lerp(new THREE.Color(preset.sky), 0.08);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.lerp(new THREE.Color(preset.fog), 0.08);
-        scene.fog.density += (preset.fogDensity - scene.fog.density) * 0.08;
+      const veh = vehicleRef.current;
+      const accelRate = veh === 'coupe' ? 28 : veh === 'suv' ? 21 : 24;
+      const maxSpeed = veh === 'coupe' ? 56 : veh === 'suv' ? 44 : 48;
+
+      const throttle = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+      const steer = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
+      const brake = keys.has(' ');
+
+      if (brake) {
+        speed *= Math.pow(0.04, dt);
+      } else if (throttle !== 0) {
+        speed = THREE.MathUtils.clamp(speed + throttle * accelRate * dt, -14, maxSpeed);
+      } else {
+        speed *= Math.pow(0.45, dt);
       }
-      sun.color.lerp(new THREE.Color(preset.sunColor), 0.08);
-      sun.intensity += (preset.sunIntensity - sun.intensity) * 0.08;
-      sun.position.lerp(new THREE.Vector3(...preset.sunPos), 0.06);
-      ambient.intensity += (preset.ambientIntensity - ambient.intensity) * 0.08;
-      headL.intensity = preset.headlightIntensity;
-      headR.intensity = preset.headlightIntensity;
-      for (const m of facadeMats) {
-        m.emissiveIntensity += (preset.windowGlow - m.emissiveIntensity) * 0.08;
+
+      if (Math.abs(speed) > 0.25) {
+        const dir = speed >= 0 ? 1 : -1;
+        yaw += steer * 1.9 * dir * dt;
       }
-      district.update(timeRef.current, now * 0.001);
 
-      const spec = PLAYER_VEHICLES[activeVeh];
-      const throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      const steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-      const brake = keys.has('Space');
-
-      if (throttle > 0) speed = Math.min(spec.maxSpeed, speed + spec.accel * dt);
-      else if (throttle < 0) speed = Math.max(-14, speed - spec.accel * 1.15 * dt);
-      else speed *= Math.pow(0.3, dt);
-      if (brake) speed *= Math.pow(0.05, dt);
-
-      if (Math.abs(speed) > 0.35) heading += steer * spec.turnRate * (speed >= 0 ? 1 : -1) * dt;
-
-      let nextX = carAnchor.position.x - Math.sin(heading) * speed * dt;
-      let nextZ = carAnchor.position.z - Math.cos(heading) * speed * dt;
+      let nextX = carGroup.position.x + Math.sin(yaw) * speed * dt;
+      let nextZ = carGroup.position.z + Math.cos(yaw) * speed * dt;
 
       let streetName = 'Downtown Toronto';
       let speedLimit = 50;
 
       if (corridors.length > 0) {
-        const nearCorner = turnFilletsRef.current.some(
-          (f) => Math.hypot(nextX - f.x, nextZ - f.z) < f.radius
-        );
-        const snapped = clampToCorridors(nextX, nextZ, currentY, corridors, nearCorner ? 4.5 : 0);
+        const snapped = clampToCorridors(nextX, nextZ, currentY, corridors);
         if (snapped) {
           nextX = snapped.x;
           nextZ = snapped.z;
-          currentY += (snapped.y + 0.12 - currentY) * Math.min(1, dt * 14);
+          const targetY = snapped.y + 0.65;
+          const slopeDelta = targetY - currentY;
+          vy += (slopeDelta * 12 - 9.81 * dt) * dt;
+          currentY += vy * dt;
+          if (currentY <= targetY) {
+            currentY = targetY;
+            vy = 0;
+          }
+          if (snapped.clamped) speed *= 0.55;
           streetName = snapped.seg.name;
-          speedLimit = snapped.seg.isElevated ? 100 : snapped.seg.isRamp ? 60 : 50;
-          if (snapped.clamped && !nearCorner) speed *= 0.45;
+          speedLimit = snapped.seg.isElevated ? 100 : 50;
         }
       }
 
-      carAnchor.position.set(nextX, currentY, nextZ);
-      carAnchor.rotation.y = heading;
-      for (const w of playerRig.wheels) w.rotation.x -= (speed * dt) / 0.36;
+      carGroup.position.set(nextX, currentY, nextZ);
+      carGroup.rotation.y = yaw;
 
-      for (const npc of npcs) {
-        const a = npc.pts[npc.seg];
-        const b = npc.pts[npc.seg + 1];
-        if (!a || !b) {
-          npc.seg = 0;
-          continue;
-        }
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-        npc.t += (npc.speed * dt) / len;
-        if (npc.t >= 1) {
-          npc.t = 0;
-          npc.seg = (npc.seg + 1) % (npc.pts.length - 1);
-        }
-        const p1 = npc.pts[npc.seg];
-        const p2 = npc.pts[npc.seg + 1];
-        npc.mesh.position.set(p1[0] + (p2[0] - p1[0]) * npc.t, npc.y, p1[1] + (p2[1] - p1[1]) * npc.t);
-        npc.mesh.rotation.y = Math.atan2(p2[0] - p1[0], p2[1] - p1[1]);
+      const mode = CAMERA_MODES[camIdxRef.current];
+      if (mode === 'HOOD') {
+        camera.position.set(nextX + Math.sin(yaw) * 1.2, currentY + 1.45, nextZ + Math.cos(yaw) * 1.2);
+        camera.lookAt(nextX + Math.sin(yaw) * 28, currentY + 1.1, nextZ + Math.cos(yaw) * 28);
+      } else if (mode === 'ORBIT') {
+        camera.position.set(nextX, currentY + 58, nextZ + 38);
+        camera.lookAt(nextX, currentY, nextZ);
+      } else {
+        const dist = 12;
+        camera.position.lerp(
+          new THREE.Vector3(nextX - Math.sin(yaw) * dist, currentY + 5.2, nextZ - Math.cos(yaw) * dist),
+          Math.min(1, dt * 8)
+        );
+        camera.lookAt(nextX + Math.sin(yaw) * 10, currentY + 1.3, nextZ + Math.cos(yaw) * 10);
       }
-
-      const camPos = new THREE.Vector3(nextX + Math.sin(heading) * 11, currentY + 4.4, nextZ + Math.cos(heading) * 11);
-      camera.position.lerp(camPos, Math.min(1, dt * 8));
-      camera.lookAt(nextX - Math.sin(heading) * 6, currentY + 1.2, nextZ - Math.cos(heading) * 6);
 
       renderer.render(scene, camera);
 
@@ -287,7 +255,6 @@ export default function Home() {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('resize', onResize);
-      assetPack?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
@@ -306,6 +273,8 @@ export default function Home() {
         streetName={hud.streetName}
         elevationM={hud.elevationM}
         gear={hud.gear}
+        cameraMode={CAMERA_MODES[camIdx]}
+        showMinimap={showMinimap}
       />
     </main>
   );

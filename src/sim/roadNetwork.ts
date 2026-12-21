@@ -40,9 +40,11 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
 
   for (const r of rawRoads) {
     if (!r.points || r.points.length < 2) continue;
-    if (['footway', 'cycleway', 'path', 'steps'].includes(r.type)) continue;
+    const rType = r.type ?? '';
+    const rElev = r.elevation ?? 0;
+    if (['footway', 'cycleway', 'path', 'steps'].includes(rType)) continue;
 
-    if (r.elevation > 2 || r.type.endsWith('_link')) {
+    if (rElev > 2 || rType.endsWith('_link')) {
       for (const [x, z] of r.points) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -107,7 +109,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
   // 3. Build corridors for all ground roads + the 2 continuous Gardiner bridges
   const corridors: RoadCorridor[] = [];
   for (const r of roads) {
-    const isElevated = r.elevation > 2;
+    const isElevated = rElev > 2;
     const halfW = isElevated ? 7.2 : Math.max(4.6, (r.width || 10) * 0.54);
     const pts = r.points;
 
@@ -121,8 +123,8 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
         az,
         bx,
         bz,
-        yStart: r.elevation,
-        yEnd: r.elevation,
+        yStart: rElev,
+        yEnd: rElev,
         halfW,
         name: isElevated ? r.name || 'Gardiner Expressway' : r.name || 'Downtown Toronto',
         isElevated,
@@ -168,6 +170,9 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
           yEnd: deckY + (0.6 - deckY) * t1,
           halfW: 4.4,
           name: 'Gardiner Ramp',
+          type: 'motorway_link',
+          lanes: 2,
+          oneway: true,
           isElevated: false,
           isRamp: true,
         });
@@ -208,6 +213,9 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
           yEnd: 0.6 + (deckY - 0.6) * t1,
           halfW: 4.4,
           name: 'Gardiner Ramp',
+          type: 'motorway_link',
+          lanes: 2,
+          oneway: true,
           isElevated: false,
           isRamp: true,
         });
@@ -259,7 +267,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]): CleanRoadResult {
 
   const boundaryLocks: BoundaryLock[] = [];
   for (const r of roads) {
-    if (r.elevation > 2 || r.type.endsWith('_link')) continue;
+    if (rElev > 2 || rType.endsWith('_link')) continue;
     const pts = r.points;
     const endpoints: Array<{ pt: [number, number]; dirFrom: [number, number] }> = [
       { pt: pts[0], dirFrom: pts[1] },

@@ -1,25 +1,23 @@
 export interface BakedRoad {
   id: number;
-  name: string;
-  type: string;
-  width: number;
+  name?: string;
+  type?: string;
   lanes?: number;
-  oneway: boolean;
-  elevated?: boolean;
-  elevation: number;
+  oneway?: boolean;
+  width?: number;
+  elevation?: number;
   points: [number, number][];
 }
 
 export interface BakedBuilding {
-  height: number;
+  id?: number | string;
+  height?: number;
   footprint: [number, number][];
-  pts?: [number, number][];
 }
 
-export interface BakedMap {
-  name?: string;
+export interface BakedMapData {
   roads: BakedRoad[];
-  buildings: BakedBuilding[];
+  buildings?: BakedBuilding[];
 }
 
 export interface RoadCorridor {
@@ -31,22 +29,24 @@ export interface RoadCorridor {
   yEnd: number;
   halfW: number;
   name: string;
+  type: string;
+  lanes: number;
   isElevated: boolean;
   isRamp: boolean;
+  oneway: boolean;
 }
 
-export async function loadBakedMap(url = '/maps/downtown-core.json'): Promise<BakedMap> {
-  const res = await fetch(url, { cache: 'force-cache' });
-  if (!res.ok) throw new Error(`Failed to load map ${url}: ${res.status}`);
-  return (await res.json()) as BakedMap;
+export async function loadBakedMap(url: string): Promise<BakedMapData> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to load map: ${res.status}`);
+  return (await res.json()) as BakedMapData;
 }
 
 export function clampToCorridors(
   x: number,
   z: number,
   refY: number,
-  corridors: RoadCorridor[],
-  extraCornerRadius = 0
+  corridors: RoadCorridor[]
 ) {
   if (!corridors.length) return null;
 
@@ -74,8 +74,7 @@ export function clampToCorridors(
 
   if (!best) return null;
 
-  const cornerBonus = best.seg.isElevated ? 0 : extraCornerRadius;
-  const maxHalfW = Math.max(1.8, best.seg.halfW - 0.6 + cornerBonus);
+  const maxHalfW = Math.max(1.5, best.seg.halfW - 0.8);
   if (best.dist > maxHalfW) {
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {

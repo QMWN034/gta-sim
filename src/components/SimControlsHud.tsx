@@ -1,6 +1,21 @@
 'use client';
 
-import { PLAYER_VEHICLES, TIME_PRESETS, TimeOfDay, VehicleId } from '@/sim/vehicles';
+export type VehicleId = 'coupe' | 'sedan' | 'suv';
+export type TimeOfDay = 'day' | 'sunset' | 'night';
+
+interface Props {
+  vehicleId: VehicleId;
+  onSelectVehicle: (v: VehicleId) => void;
+  timeOfDay: TimeOfDay;
+  onSelectTime: (t: TimeOfDay) => void;
+  speedKmh: number;
+  speedLimit: number;
+  streetName: string;
+  elevationM: number;
+  gear: string;
+  cameraMode: string;
+  showMinimap: boolean;
+}
 
 export function SimControlsHud({
   vehicleId,
@@ -12,33 +27,37 @@ export function SimControlsHud({
   streetName,
   elevationM,
   gear,
-}: {
-  vehicleId: VehicleId;
-  onSelectVehicle: (id: VehicleId) => void;
-  timeOfDay: TimeOfDay;
-  onSelectTime: (t: TimeOfDay) => void;
-  speedKmh: number;
-  speedLimit: number;
-  streetName: string;
-  elevationM: number;
-  gear: string;
-}) {
-  return (
-    <>
-      <div className="pointer-events-none fixed top-4 left-4 z-20 flex items-center gap-2 rounded-full border border-white/15 bg-zinc-950/85 px-4 py-1.5 text-xs text-zinc-100 backdrop-blur">
-        <span className="font-semibold">{streetName}</span>
-        <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px]">{speedLimit}</span>
-      </div>
+  cameraMode,
+  showMinimap,
+}: Props) {
+  const clampedKmh = Math.min(220, Math.max(0, speedKmh));
+  const pct = clampedKmh / 220;
+  const dashOffset = 188.5 * (1 - pct);
 
-      <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-2">
-        <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/85 p-1 text-xs backdrop-blur">
-          {(Object.keys(TIME_PRESETS) as TimeOfDay[]).map((t) => (
+  return (
+    <div className="pointer-events-none fixed inset-0 flex flex-col justify-between p-4 text-zinc-100">
+      <div className="flex items-start justify-between gap-3">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 backdrop-blur">
+          {(['coupe', 'sedan', 'suv'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => onSelectVehicle(v)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium uppercase ${
+                vehicleId === v ? 'bg-amber-500 text-zinc-950' : 'bg-white/5 text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              {v}
+            </button>
+          ))}
+          <span className="mx-1 h-4 w-px bg-white/15" />
+          {(['day', 'sunset', 'night'] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => onSelectTime(t)}
-              className={`rounded-full px-3 py-1 capitalize transition ${
-                timeOfDay === t ? 'bg-amber-400 font-semibold text-zinc-950' : 'text-zinc-300 hover:bg-white/10'
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium capitalize ${
+                timeOfDay === t ? 'bg-sky-400 text-zinc-950' : 'bg-white/5 text-zinc-300 hover:bg-white/10'
               }`}
             >
               {t}
@@ -46,32 +65,44 @@ export function SimControlsHud({
           ))}
         </div>
 
-        <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/85 p-1 text-xs backdrop-blur">
-          {(Object.keys(PLAYER_VEHICLES) as VehicleId[]).map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => onSelectVehicle(v)}
-              className={`rounded-full px-3 py-1 transition ${
-                vehicleId === v ? 'bg-sky-400 font-semibold text-zinc-950' : 'text-zinc-300 hover:bg-white/10'
-              }`}
-            >
-              {PLAYER_VEHICLES[v].label}
-            </button>
-          ))}
+        <div className="rounded-xl border border-white/10 bg-zinc-950/80 px-3.5 py-2 text-right backdrop-blur">
+          <div className="text-xs font-semibold tracking-wide text-amber-400">{streetName}</div>
+          <div className="mt-0.5 flex items-center justify-end gap-3 text-[11px] text-zinc-400">
+            <span>LIMIT {speedLimit}</span>
+            <span>ALT {elevationM.toFixed(1)}m</span>
+            <span>CAM [C]: {cameraMode}</span>
+            <span>MAP [M]: {showMinimap ? 'ON' : 'OFF'}</span>
+          </div>
         </div>
       </div>
 
-      <div className="pointer-events-none fixed right-4 bottom-4 z-20 w-44 rounded-2xl border border-white/15 bg-zinc-950/85 p-3 text-zinc-100 backdrop-blur">
-        <div className="flex items-baseline justify-between">
-          <span className="font-mono text-3xl font-bold tabular-nums">{Math.round(speedKmh)}</span>
-          <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-xs">{gear}</span>
+      <div className="flex items-end justify-between">
+        <div className="rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 text-[11px] text-zinc-400 backdrop-blur">
+          WASD / Arrows: Drive · Space: Brake · C: Camera · M: Map toggle
         </div>
-        <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-400">
-          <span>KM/H</span>
-          <span>{elevationM.toFixed(1)}M</span>
+
+        <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/85 px-4 py-2.5 backdrop-blur">
+          <svg width="76" height="46" viewBox="0 0 80 50" className="overflow-visible">
+            <path d="M 8 44 A 32 32 0 0 1 72 44" fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth="7" strokeLinecap="round" />
+            <path
+              d="M 8 44 A 32 32 0 0 1 72 44"
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth="7"
+              strokeLinecap="round"
+              strokeDasharray="188.5"
+              strokeDashoffset={dashOffset}
+            />
+          </svg>
+          <div>
+            <div className="text-2xl font-bold tabular-nums leading-none">{Math.round(speedKmh)}</div>
+            <div className="mt-1 flex items-center gap-2 text-[10px] uppercase tracking-wider text-zinc-400">
+              <span>KM/H</span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-zinc-100">{gear}</span>
+            </div>
+          </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

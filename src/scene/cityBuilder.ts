@@ -148,8 +148,10 @@ export function buildCityMeshes(params: {
     const pts = r.points;
     if (!pts || pts.length < 2) continue;
 
-    const isRamp = r.type.endsWith('_link');
-    const isHighway = r.elevation > 2 || isRamp;
+    const rType = r.type ?? '';
+    const rElev = r.elevation ?? 0;
+    const isRamp = rType.endsWith('_link');
+    const isHighway = rElev > 2 || isRamp;
     const lanes = r.lanes || (isHighway ? 3 : 4);
     const halfW = isHighway ? (isRamp ? 5.8 : 10.5) : Math.max(4.5, (r.width || lanes * 3.4) * 0.54);
 
@@ -188,7 +190,8 @@ export function buildCityMeshes(params: {
         y = best.yStart;
       }
 
-      positions.push(x - nx, y, z - nz, x + nx, y, z + nz);
+      const ry = y ?? 0.12;
+      positions.push(x - nx, ry, z - nz, x + nx, ry, z + nz);
       uvs.push(0, vCoord, 1, vCoord);
 
       if (i < pts.length - 1) {
@@ -196,18 +199,18 @@ export function buildCityMeshes(params: {
         indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
 
         // 3D concrete under-slab + piers under elevated Gardiner segments
-        if (isHighway && y > 2.5 && i % 2 === 0) {
+        if (isHighway && (y ?? 0) > 2.5 && i % 2 === 0) {
           const mx = (x + next[0]) * 0.5;
           const mz = (z + next[1]) * 0.5;
           const segLen = Math.max(4, Math.hypot(next[0] - x, next[1] - z));
           const slabH = isRamp ? 0.75 : 1.35;
           const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * (isRamp ? 1.18 : 2.02), slabH, segLen + 0.6), concreteDeckMat);
-          slab.position.set(mx, y - slabH * 0.5 - 0.06, mz);
+          slab.position.set(mx, (y ?? 0) - slabH * 0.5 - 0.06, mz);
           slab.rotation.y = Math.atan2(next[0] - x, next[1] - z);
           group.add(slab);
 
-          if (!isRamp && i % 6 === 0 && y > 6.5 && segLen > 6) {
-            const pierH = Math.max(2, y - 1.35);
+          if (!isRamp && i % 6 === 0 && (y ?? 0) > 6.5 && segLen > 6) {
+            const pierH = Math.max(2, (y ?? 0) - 1.35);
             const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, pierH, 8), pillarMat);
             pier.position.set(mx, pierH * 0.5, mz);
             group.add(pier);
@@ -215,10 +218,10 @@ export function buildCityMeshes(params: {
 
           if (!isRamp && signCount < 16 && i % 10 === 0) {
             const gantry = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.1, 0.35, 0.35), pillarMat);
-            gantry.position.set(mx, y + 6.2, mz);
+            gantry.position.set(mx, (y ?? 0) + 6.2, mz);
             gantry.rotation.y = Math.atan2(next[0] - x, next[1] - z);
             const board = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 2.1), signMats[signCount % signMats.length]);
-            board.position.set(mx, y + 6.2, mz);
+            board.position.set(mx, (y ?? 0) + 6.2, mz);
             board.rotation.y = Math.atan2(next[0] - x, next[1] - z);
             group.add(gantry, board);
             signCount++;
@@ -343,7 +346,7 @@ export function buildCityMeshes(params: {
   group.add(cnBase, cnPod, cnNeedle);
 
   params.buildings.forEach((bldg, idx) => {
-    const fp = bldg.footprint || bldg.pts;
+    const fp = bldg.footprint || (bldg as { pts?: [number, number][] }).pts;
     if (!fp || fp.length < 3) return;
     try {
       const shape = new THREE.Shape();
