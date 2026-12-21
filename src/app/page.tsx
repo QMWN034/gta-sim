@@ -101,6 +101,7 @@ export default function Home() {
           corridors: clean.corridors,
           walls: clean.walls,
           turnFillets: clean.turnFillets,
+          intersections: clean.intersections,
           buildings: data.buildings,
         });
         facadeMats = city.facadeMats;

@@ -8,23 +8,20 @@ function makeRoadTexture(isHighway: boolean, lanes: number): THREE.CanvasTexture
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isHighway ? '#262e3a' : '#202630';
+  ctx.fillStyle = isHighway ? '#242b35' : '#1f252e';
   ctx.fillRect(0, 0, 256, 512);
 
-  // Outer edges / shoulders
-  ctx.fillStyle = isHighway ? '#facc15' : '#94a3b8';
-  ctx.fillRect(6, 0, 6, 512);
-  ctx.fillRect(244, 0, 6, 512);
+  ctx.fillStyle = isHighway ? '#eab308' : '#94a3b8';
+  ctx.fillRect(6, 0, 5, 512);
+  ctx.fillRect(245, 0, 5, 512);
 
-  // Center double-yellow on surface streets
   if (!isHighway) {
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(123, 0, 3, 512);
     ctx.fillRect(130, 0, 3, 512);
   }
 
-  // Lane dashes
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = '#f1f5f9';
   const count = Math.max(2, Math.min(4, lanes));
   for (let i = 1; i < count; i++) {
     const x = Math.round((256 / count) * i);
@@ -43,7 +40,7 @@ function makeRoadTexture(isHighway: boolean, lanes: number): THREE.CanvasTexture
   return tex;
 }
 
-function makeFacadeTexture(baseHex: string, litHex: string): THREE.CanvasTexture {
+function makeFacadeTexture(baseHex: string, windowHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 256;
@@ -54,8 +51,8 @@ function makeFacadeTexture(baseHex: string, litHex: string): THREE.CanvasTexture
 
   for (let y = 8; y < 248; y += 16) {
     for (let x = 8; x < 120; x += 16) {
-      const lit = ((x * 19 + y * 37) % 13) > 8;
-      ctx.fillStyle = lit ? litHex : '#1e293b';
+      const lit = ((x * 17 + y * 31) % 17) > 13;
+      ctx.fillStyle = lit ? windowHex : '#18202c';
       ctx.fillRect(x, y, 8, 10);
     }
   }
@@ -73,44 +70,29 @@ export function buildCityMeshes(params: {
   corridors: RoadCorridor[];
   walls: WallSegment[];
   turnFillets: TurnFillet[];
+  intersections: Array<{ x: number; z: number; y: number }>;
   buildings: BakedBuilding[];
 }) {
   const group = new THREE.Group();
 
-  const streetTex = makeRoadTexture(false, 4);
-  const highwayTex = makeRoadTexture(true, 3);
   const streetMat = new THREE.MeshStandardMaterial({
-    map: streetTex,
-    roughness: 0.85,
+    map: makeRoadTexture(false, 4),
+    roughness: 0.86,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
   const highwayMat = new THREE.MeshStandardMaterial({
-    map: highwayTex,
-    roughness: 0.78,
+    map: makeRoadTexture(true, 3),
+    roughness: 0.8,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
 
-  // Find nearest elevated Gardiner deck Y so ramps meet the deck instead of floating past it
-  const deckPts = params.corridors
-    .filter((c) => c.isElevated)
-    .map((c) => ({ x: (c.ax + c.bx) * 0.5, z: (c.az + c.bz) * 0.5, y: (c.yStart + c.yEnd) * 0.5 }));
-
-  const nearestDeckY = (x: number, z: number) => {
-    let bestY = 11.5;
-    let bestD = Infinity;
-    for (const p of deckPts) {
-      const d = Math.hypot(x - p.x, z - p.z);
-      if (d < bestD) {
-        bestD = d;
-        bestY = p.y;
-      }
-    }
-    return bestD < 140 ? bestY : 11.5;
-  };
+  // Ground grass aprons around street corridors
+  const grassMat = new THREE.MeshStandardMaterial({ color: '#2b4c3b', roughness: 0.94 });
+  const grassPatches: Array<{ x: number; z: number }> = [];
 
   for (const r of params.roads) {
     const pts = r.points;
@@ -118,8 +100,11 @@ export function buildCityMeshes(params: {
 
     const isRamp = r.type.endsWith('_link');
     const isHighway = r.elevation > 2 || isRamp;
-    const halfW = isHighway ? (isRamp ? 5.6 : 10.5) : Math.max(4.8, (r.width || 10) * 0.56);
-    const targetDeckY = isRamp ? nearestDeckY(pts[pts.length - 1][0], pts[pts.length - 1][1]) : r.elevation;
+    const halfW = isHighway ? (isRamp ? 5.8 : 10.5) : Math.max(4.8, (r.width || 10) * 0.56);
+
+    const segCorridors = params.corridors.filter(
+      (c) => c.isRamp === isRamp && Math.hypot(c.ax - pts[0][0], c.az - pts[0][1]) < 140
+    );
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -138,13 +123,34 @@ export function buildCityMeshes(params: {
 
       if (i > 0) vCoord += Math.hypot(x - prev[0], z - prev[1]) * 0.05;
 
-      const y = isRamp ? 0.6 + (targetDeckY - 0.6) * (i / (pts.length - 1)) : r.elevation;
+      let y = r.elevation;
+      if (isRamp && segCorridors.length > 0) {
+        let best = segCorridors[0];
+        let bestD = Infinity;
+        for (const c of segCorridors) {
+          const d = Math.hypot(x - c.ax, z - c.az);
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        y = best.yStart;
+      }
+
       positions.push(x - nx, y, z - nz, x + nx, y, z + nz);
       uvs.push(0, vCoord, 1, vCoord);
 
       if (i < pts.length - 1) {
         const b = i * 2;
         indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+
+      if (!isHighway && i % 6 === 0 && grassPatches.length < 180) {
+        const gx = x + (-dz / len) * (halfW + 14);
+        const gz = z + (dx / len) * (halfW + 14);
+        if (!grassPatches.some((g) => Math.hypot(g.x - gx, g.z - gz) < 24)) {
+          grassPatches.push({ x: gx, z: gz });
+        }
       }
     }
 
@@ -154,6 +160,12 @@ export function buildCityMeshes(params: {
     geo.setIndex(indices);
     geo.computeVertexNormals();
     group.add(new THREE.Mesh(geo, isHighway ? highwayMat : streetMat));
+  }
+
+  for (const g of grassPatches) {
+    const patch = new THREE.Mesh(new THREE.BoxGeometry(20, 0.25, 20), grassMat);
+    patch.position.set(g.x, 0.12, g.z);
+    group.add(patch);
   }
 
   // Barrier walls
@@ -170,27 +182,47 @@ export function buildCityMeshes(params: {
   // Curved turn fillet curbs
   const curbMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 });
   for (const f of params.turnFillets) {
-    const curb = new THREE.Mesh(new THREE.CylinderGeometry(f.radius * 0.55, f.radius * 0.62, 0.25, 16), curbMat);
-    curb.position.set(f.x, 0.55, f.z);
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(f.radius * 0.52, f.radius * 0.58, 0.22, 16), curbMat);
+    curb.position.set(f.x, 0.52, f.z);
     group.add(curb);
   }
 
-  // Facade-textured buildings with warm/cool lit windows
+  // Corner-clustered streetlamps & stop lights (never mid-road)
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6, roughness: 0.4 });
+  const redLightMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+  const greenLightMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+  for (let i = 0; i < params.intersections.length; i++) {
+    const n = params.intersections[i];
+    for (const [ox, oz] of [
+      [11, 11],
+      [-11, -11],
+    ]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.2, 6), poleMat);
+      pole.position.set(n.x + ox, n.y + 3.1, n.z + oz);
+      const signal = new THREE.Mesh(
+        new THREE.BoxGeometry(0.35, 0.75, 0.35),
+        i % 2 === 0 ? greenLightMat : redLightMat
+      );
+      signal.position.set(n.x + ox, n.y + 5.7, n.z + oz);
+      group.add(pole, signal);
+    }
+  }
+
+  // Natural architectural facades (no neon/pastel emissive bloom)
   const facadeSpecs = [
-    ['#334e68', '#fde68a'],
-    ['#5c4d3c', '#fed7aa'],
-    ['#2b4c5e', '#bae6fd'],
-    ['#475569', '#fef08a'],
+    ['#3c4a59', '#d8c7a3'],
+    ['#4f463e', '#e5d4b3'],
+    ['#34424e', '#cbd5e1'],
+    ['#464b52', '#d6cfc2'],
   ] as const;
-  const facadeMats = facadeSpecs.map(([base, lit]) => {
-    const tex = makeFacadeTexture(base, lit);
+  const facadeMats = facadeSpecs.map(([base, win]) => {
+    const tex = makeFacadeTexture(base, win);
     return new THREE.MeshStandardMaterial({
       map: tex,
-      emissiveMap: tex,
-      emissive: new THREE.Color(lit),
-      emissiveIntensity: 0.35,
-      roughness: 0.65,
-      metalness: 0.2,
+      emissive: new THREE.Color('#fde68a'),
+      emissiveIntensity: 0.08,
+      roughness: 0.74,
+      metalness: 0.18,
     });
   });
 
