@@ -128,7 +128,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       const d = Math.hypot(cx - x, cz - z);
       if (d < bestD) { bestD = d; best = [cx, cz]; }
     }
-    return bestD < 42 ? best : [rawEndX, rawEndZ];
+    return bestD < 42 ? best : [x, z];
   };
 
   // Parallel auxiliary exit & entrance lanes beside live Gardiner decks + sloped ramps
