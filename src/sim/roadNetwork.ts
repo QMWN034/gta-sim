@@ -305,6 +305,32 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
+  
+  // Bridge nearby dead-end road endpoints (e.g. Queens Quay West gaps) before building corridors
+  const bridgeRadius = 26;
+  const endpoints: Array<{ rIdx: number; end: 'start' | 'end'; x: number; z: number }> = [];
+  for (let i = 0; i < roads.length; i++) {
+    const pts = roads[i].points;
+    if (!pts || pts.length < 2) continue;
+    endpoints.push({ rIdx: i, end: 'start', x: pts[0][0], z: pts[0][1] });
+    endpoints.push({ rIdx: i, end: 'end', x: pts[pts.length - 1][0], z: pts[pts.length - 1][1] });
+  }
+  for (const a of endpoints) {
+    let best: { x: number; z: number; d: number } | null = null;
+    for (const b of endpoints) {
+      if (a.rIdx === b.rIdx) continue;
+      const d = Math.hypot(a.x - b.x, a.z - b.z);
+      if (d > 2 && d < bridgeRadius && (!best || d < best.d)) {
+        best = { x: b.x, z: b.z, d };
+      }
+    }
+    if (best) {
+      const pts = roads[a.rIdx].points;
+      if (a.end === 'start') pts.unshift([best.x, best.z]);
+      else pts.push([best.x, best.z]);
+    }
+  }
+
   return {
     roads, corridors, walls, turnFillets, intersections,
     boundaryLocks: [] as BoundaryLock[], potholes, constructionZones, rampRibbons, piers, highwaySigns, gardinerLights,
