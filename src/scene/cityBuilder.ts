@@ -472,18 +472,54 @@ export function buildCityMeshes(params: {
     } catch { /* skip */ }
   });
 
-  // 5. Dense street sprites along sidewalks
-  for (let i = 0; i < Math.min(2200, groundCorridors.length * 8); i++) {
-    const c = groundCorridors[i % groundCorridors.length];
-    const t = ((i * 0.29) % 1);
+  // 5. Static billboard sprites removed in favor of interactable 3D NPCs
+
+
+  // 5b. Ground-floor Toronto parody storefronts along major avenues
+  const brands = [
+    { name: "TIM'S", bg: '#b91c1c', fg: '#fef2f2' },
+    { name: "McD'S", bg: '#eab308', fg: '#111827' },
+    { name: 'BURGER QUEEN', bg: '#ea580c', fg: '#fff7ed' },
+    { name: 'KFCY', bg: '#991b1b', fg: '#ffffff' },
+    { name: 'WAL-MART', bg: '#1d4ed8', fg: '#fde047' },
+    { name: "SOBEY'S", bg: '#15803d', fg: '#ffffff' },
+    { name: "SHOPPER'S", bg: '#dc2626', fg: '#ffffff' },
+    { name: 'IKAE', bg: '#1e40af', fg: '#facc15' },
+    { name: 'TD BANK', bg: '#047857', fg: '#ffffff' },
+    { name: 'RBC ROYAL', bg: '#0369a1', fg: '#facc15' },
+    { name: 'SCOTIA', bg: '#be123c', fg: '#ffffff' },
+    { name: 'CIBC', bg: '#881337', fg: '#ffffff' },
+  ];
+  const storeGlassMat = new THREE.MeshStandardMaterial({ color: '#0f172a', emissive: '#38bdf8', emissiveIntensity: 0.25, roughness: 0.15 });
+  for (let i = 0; i < Math.min(84, groundCorridors.length); i += 4) {
+    const c = groundCorridors[i];
+    if (params.intersections.some((n) => Math.hypot(c.ax - n.x, c.az - n.z) < 22)) continue;
     const dx = c.bx - c.ax, dz = c.bz - c.az, len = Math.hypot(dx, dz) || 1;
+    if (len < 12) continue;
     const ux = -dz / len, uz = dx / len;
-    const side = i % 2 === 0 ? 1 : -1;
-    const mat = new THREE.SpriteMaterial({ map: makeStreetSpriteTexture(i), transparent: true, fog: false, depthWrite: false });
-    const sp = new THREE.Sprite(mat);
-    sp.position.set(c.ax + dx * t + ux * side * (c.halfW + 2.6), 2.1, c.az + dz * t + uz * side * (c.halfW + 2.6));
-    sp.scale.set(2.1, 2.7, 1);
-    group.add(sp);
+    const side = i % 8 === 0 ? 1 : -1;
+    const b = brands[(i / 4) % brands.length];
+    const sx = (c.ax + c.bx) * 0.5 + ux * side * (c.halfW + 5.6);
+    const sz = (c.az + c.bz) * 0.5 + uz * side * (c.halfW + 5.6);
+    const yaw = Math.atan2(dx, dz);
+
+    const sc = document.createElement('canvas');
+    sc.width = 256; sc.height = 64;
+    const sctx = sc.getContext('2d')!;
+    sctx.fillStyle = b.bg; sctx.fillRect(0, 0, 256, 64);
+    sctx.fillStyle = b.fg; sctx.font = 'bold 28px system-ui, sans-serif';
+    sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
+    sctx.fillText(b.name, 128, 34);
+    const stex = new THREE.CanvasTexture(sc); stex.colorSpace = THREE.SRGBColorSpace;
+
+    const shop = new THREE.Group();
+    shop.position.set(sx, 0.6, sz); shop.rotation.y = yaw;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(8.8, 3.2, 0.4), storeGlassMat);
+    win.position.set(0, 1.6, 0);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 1.35), new THREE.MeshBasicMaterial({ map: stex, side: THREE.DoubleSide }));
+    sign.position.set(0, 3.85, 0.25);
+    shop.add(win, sign);
+    group.add(shop);
   }
 
   // 6. Instanced Traffic (both Gardiner highway + city streets) & Pedestrians

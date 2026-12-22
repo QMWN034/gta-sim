@@ -1,6 +1,8 @@
 'use client';
 
-export type VehicleId = 'coupe' | 'sedan' | 'suv';
+import type { VehicleId } from '@/sim/vehicles';
+
+export type { VehicleId };
 export type TimeOfDay = 'day' | 'sunset' | 'night';
 
 interface Props {
@@ -16,6 +18,13 @@ interface Props {
   cameraMode: string;
   showMinimap: boolean;
 }
+
+const VEHICLE_BUTTONS: Array<{ id: VehicleId; label: string }> = [
+  { id: 'coupe', label: 'Bavaria M3' },
+  { id: 'sedan', label: 'Telsa Y' },
+  { id: 'suv', label: 'Forde F-150' },
+  { id: 'van', label: 'Toyoda Van' },
+];
 
 export function SimControlsHud({
   vehicleId,
@@ -37,17 +46,17 @@ export function SimControlsHud({
   return (
     <div className="pointer-events-none fixed inset-0 flex flex-col justify-between p-4 text-zinc-100">
       <div className="flex items-start justify-between gap-3">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 backdrop-blur">
-          {(['coupe', 'sedan', 'suv'] as const).map((v) => (
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 backdrop-blur">
+          {VEHICLE_BUTTONS.map((v) => (
             <button
-              key={v}
+              key={v.id}
               type="button"
-              onClick={() => onSelectVehicle(v)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium uppercase ${
-                vehicleId === v ? 'bg-amber-500 text-zinc-950' : 'bg-white/5 text-zinc-300 hover:bg-white/10'
+              onClick={() => onSelectVehicle(v.id)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                vehicleId === v.id ? 'bg-amber-500 text-zinc-950' : 'bg-white/5 text-zinc-300 hover:bg-white/10'
               }`}
             >
-              {v}
+              {v.label}
             </button>
           ))}
           <span className="mx-1 h-4 w-px bg-white/15" />
@@ -78,7 +87,7 @@ export function SimControlsHud({
 
       <div className="flex items-end justify-between">
         <div className="rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 text-[11px] text-zinc-400 backdrop-blur">
-          WASD / Arrows: Drive · Space: Brake · C: Camera · M: Map toggle
+          WASD: Move · F: Foot/TTC · E: Talk/Shop · J/K: Combo · R: Rev · 7: Clear Impound
         </div>
 
         <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/85 px-4 py-2.5 backdrop-blur">

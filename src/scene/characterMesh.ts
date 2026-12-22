@@ -129,7 +129,13 @@ export function buildArticulatedHuman(style: HumanStyle): ArticulatedHuman {
   const rightArm = makeArm(0.33);
   torso.add(leftArm.shoulder, rightArm.shoulder);
 
-  if (style.isPlayer) {
+  const talkRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.52, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: style.isPlayer ? '#38bdf8' : '#facc15', transparent: true, opacity: style.isPlayer ? 0.85 : 0.45, side: THREE.DoubleSide })
+    );
+    talkRing.position.y = 0.03;
+    root.add(talkRing);
+    if (style.isPlayer) {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.56, 28).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
