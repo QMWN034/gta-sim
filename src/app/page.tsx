@@ -593,7 +593,7 @@ const mountRef = useRef<HTMLDivElement | null>(null);
                 const st = getIntersectionSignalState(i, nowSec);
                 if (!st.isStopSign && st.main === 'red') {
                   lastRedPenaltyRef.current = nowSec;
-                  setDemerits((d) => d + 2);
+                  addDemerits(2, 'Red Light');
                 }
               }
             });
@@ -849,7 +849,7 @@ const targetY = snapped.seg.isRamp || snapped.seg.isElevated ? snapped.y + 0.04 
         </div>
 
         <div className="mt-0.5 flex items-center justify-between gap-4">
-          <span className="font-semibold text-rose-400">DEMERITS</span>
+          <span className="font-semibold text-rose-400">DEMERITS • 200K METRO</span>
           <span>{impoundSec > 0 ? `IMPOUNDED (${impoundSec}s)` : `${demerits}/15 PTS`}</span>
         </div>
         <div className="h-2 w-48 overflow-hidden rounded-full bg-white/15">
