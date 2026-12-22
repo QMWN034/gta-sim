@@ -300,7 +300,7 @@ export function buildCityMeshes(params: {
     return false;
   };
 
-  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.82 });
+  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.82 , side: THREE.FrontSide});
   const pierMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
   const poleMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.7, roughness: 0.35 });
   const lampGlow = new THREE.MeshBasicMaterial({ color: '#fef08a' });
@@ -449,6 +449,10 @@ export function buildCityMeshes(params: {
   // Smooth ramps & turnaround loops
   const wallMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78 });
   for (const ramp of params.rampRibbons ?? []) {
+    const pts = ramp.points ?? [];
+    if (pts.length < 2) continue;
+    const maxSpan = pts.reduce((m, pt, i) => i === 0 ? 0 : Math.max(m, Math.hypot(pt[0]-pts[i-1][0], pt[2]-pts[i-1][2])), 0);
+    if (maxSpan > 260 || (ramp.halfW ?? 0) > 28) continue;
     group.add(buildContinuousRampMesh(ramp, getRoadMat(true, 2, true), wallMat));
   }
 
