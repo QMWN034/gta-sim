@@ -1,3 +1,8 @@
+import { getIntersectionPhase, type RoadAxis, type SignalColor } from './trafficSignals';
+
+export { axisOfVector, getDirectionSignal, getIntersectionPhase, isIntersectionStopSign, signalHex } from './trafficSignals';
+export type { DirectionSignal, IntersectionSignalSnapshot, RoadAxis, SignalColor } from './trafficSignals';
+
 export interface BakedRoad {
   id: number;
   name: string;
@@ -22,6 +27,7 @@ export interface BakedMapData {
 }
 
 export interface RoadCorridor {
+  id: number;
   ax: number;
   az: number;
   bx: number;
@@ -35,6 +41,13 @@ export interface RoadCorridor {
   oneway: boolean;
   isElevated: boolean;
   isRamp: boolean;
+  isGore?: boolean;
+  nextIds?: number[];
+  prevIds?: number[];
+  /** Optional intersection index located near the end (b) of this corridor */
+  endIntersection?: number;
+  /** Optional intersection index located near the start (a) of this corridor */
+  startIntersection?: number;
 }
 
 export async function loadBakedMap(url: string): Promise<BakedMapData> {
@@ -51,7 +64,7 @@ export function clampToCorridors(
 ) {
   if (!corridors.length) return null;
 
-  let best: { cx: number; cz: number; dist: number; y: number; seg: RoadCorridor } | null = null;
+  let best: { cx: number; cz: number; dist: number; y: number; seg: RoadCorridor; u: number } | null = null;
   let bestScore = Infinity;
 
   for (let i = 0; i < corridors.length; i++) {
@@ -66,22 +79,21 @@ export function clampToCorridors(
     const y = seg.yStart + (seg.yEnd - seg.yStart) * u;
 
     // Smooth layer hysteresis: keep ramps accessible from both ground & elevated deck,
-    // while preventing ground roads from snapping you down mid-bridge
+    // while preventing ground roads from snapping players down mid-freeway.
     const yDiff = Math.abs(y - refY);
-    if (!seg.isRamp && yDiff > 4.2) continue;
-    const layerPenalty = seg.isRamp ? Math.min(yDiff, 1.5) * 0.25 : yDiff * 2.2;
+    if (!seg.isRamp && yDiff > 4.4) continue;
+    const layerPenalty = seg.isRamp ? Math.min(yDiff, 2.2) * 0.2 : yDiff * 2.4;
     const score = dist + layerPenalty;
 
     if (score < bestScore) {
       bestScore = score;
-      best = { cx, cz, dist, y, seg };
+      best = { cx, cz, dist, y, seg, u };
     }
   }
 
   if (!best) return null;
 
-  const maxHalfW = Math.max(2.2, best.seg.halfW - 0.65);
-  
+  const maxHalfW = Math.max(2.6, best.seg.halfW + 0.8);
   if (best.dist > maxHalfW) {
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {
@@ -90,10 +102,11 @@ export function clampToCorridors(
       y: best.y,
       clamped: true,
       seg: best.seg,
+      u: best.u,
     };
   }
 
-  return { x, z, y: best.y, clamped: false, seg: best.seg };
+  return { x, z, y: best.y, clamped: false, seg: best.seg, u: best.u };
 }
 
 export function resolveBarrierSlide(
@@ -143,20 +156,19 @@ export function resolveBarrierSlide(
   };
 }
 
-export type SignalColor = 'green' | 'yellow' | 'red';
-
-export function getIntersectionSignalState(nodeIdx: number, elapsedSec: number): {
+/**
+ * Legacy helper kept for backwards compatibility; prefer getDirectionSignal for NS/EW correctness.
+ */
+export function getIntersectionSignalState(
+  nodeIdx: number,
+  elapsedSec: number,
+  axis: RoadAxis = 'NS'
+): {
   main: SignalColor;
   leftArrow: SignalColor;
   isStopSign: boolean;
 } {
-  // Lesser-used/secondary intersections get stop signs instead of full signals
-  const isStopSign = nodeIdx % 3 === 2;
-  const cycle = 24;
-  const t = ((elapsedSec + nodeIdx * 3.7) % cycle + cycle) % cycle;
-
-  if (t < 9) return { main: 'green', leftArrow: 'green', isStopSign };
-  if (t < 11.5) return { main: 'yellow', leftArrow: 'yellow', isStopSign };
-  if (t < 15) return { main: 'red', leftArrow: 'green', isStopSign };
-  return { main: 'red', leftArrow: 'red', isStopSign };
+  const phase = getIntersectionPhase(nodeIdx, elapsedSec);
+  const d = axis === 'NS' ? phase.ns : phase.ew;
+  return { main: d.through, leftArrow: d.left, isStopSign: d.isStopSign };
 }
