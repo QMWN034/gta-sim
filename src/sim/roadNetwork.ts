@@ -54,7 +54,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
 
   // Continuous Gardiner Expressway spanning the full city + end turnarounds so it doesn't just dead-end
   const deckY = 9.5;
-  const xMin = -760, xMax = 760, deckSteps = 64;
+  const xMin = -760, xMax = 760, deckSteps = 72;
   const wbPts: [number, number][] = [];
   const ebPts: [number, number][] = [];
   for (let i = 0; i <= deckSteps; i++) {
@@ -169,7 +169,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     const dx = c.bx - c.ax, dz = c.bz - c.az;
     const len = Math.hypot(dx, dz) || 1;
     const midX = (c.ax + c.bx) * 0.5, midZ = (c.az + c.bz) * 0.5;
-    if (rampMergeZones.some((m) => Math.hypot(midX - m.x, midZ - m.z) < 30)) continue;
+    if (rampMergeZones.some((m) => Math.hypot(midX - m.x, midZ - m.z) < 42)) continue;
     const px = -dz / len, pz = dx / len;
     for (const side of [-1, 1] as const) {
       const off = side * (c.halfW - 0.25);

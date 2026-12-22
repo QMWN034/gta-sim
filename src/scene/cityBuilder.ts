@@ -122,7 +122,17 @@ function buildContinuousRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat:
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   deckGeo.setIndex(idx);
   deckGeo.computeVertexNormals();
-  g.add(new THREE.Mesh(deckGeo, mat));
+  const rMat = (mat as THREE.MeshStandardMaterial).clone();
+  rMat.side = THREE.DoubleSide;
+  g.add(new THREE.Mesh(deckGeo, rMat));
+  // Exit gore chevron & ground merge apron so off-ramps read clearly
+  const endPt = pts[pts.length - 1];
+  const apron = new THREE.Mesh(
+    new THREE.CircleGeometry(ramp.halfW * 1.35, 18).rotateX(-Math.PI / 2),
+    rMat
+  );
+  apron.position.set(endPt[0], endPt[1] + 0.03, endPt[2]);
+  g.add(apron);
 
   const wGeo = new THREE.BufferGeometry();
   wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
@@ -261,6 +271,23 @@ export function buildCityMeshes(params: {
     pier.position.set(p.x, p.topY * 0.5, p.z);
     pier.rotation.y = p.yaw;
     group.add(pier);
+  }
+
+  // End-of-freeway turnaround loops so the Gardiner never dead-ends in midair
+  const endLoopMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85, side: THREE.DoubleSide });
+  for (const endX of [-760, 760]) {
+    const dir = endX < 0 ? -1 : 1;
+    const curvePts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 16; k++) {
+      const t = k / 16;
+      const smooth = t * t * (3 - 2 * t);
+      curvePts.push(new THREE.Vector3(endX + dir * t * 95, 9.5 * (1 - smooth) + 0.65 * smooth, 142 + Math.sin(t * Math.PI) * 34));
+    }
+    const loopGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts), 24, 6.2, 8, false);
+    loopGeo.scale(1, 0.14, 1);
+    const loopMesh = new THREE.Mesh(loopGeo, endLoopMat);
+    loopMesh.position.y = 0.6;
+    group.add(loopMesh);
   }
 
   // Smooth ramps
