@@ -636,35 +636,39 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
         x: wb[0] - dir * 32,
         y: deckY + 6.2,
         z: midZ,
-        yaw: dir > 0 ? Math.PI / 2 : -Math.PI / 2,
+        yaw: dir > 0 ? -Math.PI / 2 : Math.PI / 2,
         label: dir > 0 ? 'GARDINER E ENDS' : 'GARDINER W ENDS',
-        sublabel: 'TURNAROUND LOOP',
+        sublabel: 'U-TURN LOOP AHEAD',
         color: '#b45309',
-        width: 9.8,
-        height: 2.4,
+        width: 10.2,
+        height: 2.5,
         arrow: 'up',
         isGantry: true,
-        roadHalfW: 11.5,
+        roadHalfW: 15.0,
       });
       const loopPts: Array<[number, number, number, number]> = [];
-      const loopSteps = 22;
+      const loopSteps = 26;
       for (let k = 0; k <= loopSteps; k++) {
         const a = (k / loopSteps) * Math.PI;
-        const lx = wb[0] + dir * Math.sin(a) * 38;
+        const lx = wb[0] + dir * Math.sin(a) * 42;
         const lz = midZ + (dir > 0 ? Math.cos(a) : -Math.cos(a)) * halfSpan;
-        loopPts.push([lx, deckY, lz, 6.2]);
+        loopPts.push([lx, deckY, lz, 6.35]);
       }
-      rampRibbons.push({ name: 'Gardiner Turnaround Loop', points: loopPts, halfW: 6.2, kind: 'loop' });
+      rampRibbons.push({ name: 'Gardiner Turnaround Loop', points: loopPts, halfW: 6.35, kind: 'loop' });
       for (let k = 0; k < loopSteps; k++) {
+        const ax = loopPts[k][0];
+        const az = loopPts[k][2];
+        const bx = loopPts[k + 1][0];
+        const bz = loopPts[k + 1][2];
         corridors.push({
           id: nextCorridorId++,
-          ax: loopPts[k][0],
-          az: loopPts[k][2],
-          bx: loopPts[k + 1][0],
-          bz: loopPts[k + 1][2],
+          ax,
+          az,
+          bx,
+          bz,
           yStart: deckY,
           yEnd: deckY,
-          halfW: 6.2,
+          halfW: 6.35,
           name: 'Gardiner Turnaround Loop',
           type: 'motorway',
           lanes: 2,
@@ -672,6 +676,10 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
           isElevated: true,
           isRamp: false,
         });
+        // Add structural concrete piers underneath the U-turn loop curve
+        if (k === 5 || k === 13 || k === 21) {
+          piers.push({ x: (ax + bx) * 0.5, z: (az + bz) * 0.5, topY: deckY - 0.9, yaw: Math.atan2(bx - ax, bz - az) });
+        }
       }
     }
   }

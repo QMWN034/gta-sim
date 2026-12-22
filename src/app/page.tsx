@@ -452,6 +452,7 @@ export default function Home() {
           boundaryLocks: clean.boundaryLocks,
           potholes: clean.potholes,
           constructionZones: clean.constructionZones,
+          rampRibbons: clean.rampRibbons,
           piers: clean.piers,
           highwaySigns: clean.highwaySigns,
           gardinerLights: clean.gardinerLights,
@@ -888,18 +889,34 @@ export default function Home() {
               tr.t = 0;
             }
           } else if (tr.isHighway) {
-            // Advance smoothly to adjacent Gardiner deck segment in same travel direction
+            // Advance seamlessly across Gardiner E/W decks AND both U-turn turnaround loops!
+            const cdx = c.bx - c.ax;
+            const cdz = c.bz - c.az;
+            const clen = Math.hypot(cdx, cdz) || 1;
             let found: RoadCorridor | null = null;
+            let bestScore = Infinity;
             for (const cand of corridors) {
-              if (!cand.isElevated || cand.name !== c.name || cand.id === c.id) continue;
-              if (Math.hypot(cand.ax - c.bx, cand.az - c.bz) < 4) {
+              if (!cand.isElevated || cand.id === c.id) continue;
+              const d = Math.hypot(cand.ax - c.bx, cand.az - c.bz);
+              if (d > 8) continue;
+              const ndx = cand.bx - cand.ax;
+              const ndz = cand.bz - cand.az;
+              const nlen = Math.hypot(ndx, ndz) || 1;
+              const align = (cdx * ndx + cdz * ndz) / (clen * nlen);
+              if (align < -0.1) continue;
+              const score = d - align * 2.0;
+              if (score < bestScore) {
+                bestScore = score;
                 found = cand;
-                break;
               }
             }
             if (found) {
               tr.corridor = found;
               tr.t = 0;
+              // Gently tuck cars toward center on tight U-turn curves
+              if (found.name === 'Gardiner Turnaround Loop') {
+                tr.laneOff = Math.max(-2.6, Math.min(2.6, tr.laneOff * 0.7));
+              }
             } else {
               tr.t = 0;
             }
@@ -1048,8 +1065,8 @@ export default function Home() {
         }
 
         const stepDist = speed * dt;
-        const nextX = carX + Math.sin(carYaw) * stepDist;
-        const nextZ = carZ + Math.cos(carYaw) * stepDist;
+        let nextX = carX + Math.sin(carYaw) * stepDist;
+        let nextZ = carZ + Math.cos(carYaw) * stepDist;
 
         if (corridors.length > 0) {
           const snapped = clampToCorridors(nextX, nextZ, carY, corridors);
@@ -1066,6 +1083,8 @@ export default function Home() {
             carPitch = THREE.MathUtils.damp(carPitch, targetPitch, 10, dt);
 
             if (snapped.clamped) {
+              nextX = snapped.x;
+              nextZ = snapped.z;
               if (Math.abs(speed) > 10) void playTorontoSfx('crash');
               speed *= 0.68;
             }

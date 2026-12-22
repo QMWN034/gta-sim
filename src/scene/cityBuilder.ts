@@ -431,7 +431,41 @@ function buildTaperedRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat: TH
   underGeo.setAttribute('position', new THREE.Float32BufferAttribute(underPos, 3));
   underGeo.setIndex(underIdx);
   underGeo.computeVertexNormals();
-  g.add(new THREE.Mesh(underGeo, wallMat));
+  const underMat = wallMat.clone();
+  underMat.side = THREE.DoubleSide;
+  g.add(new THREE.Mesh(underGeo, underMat));
+
+  // Solid side fascia panels between deck edge and concrete underside so ramps look thick from street level
+  for (const side of [-1, 1] as const) {
+    const fPos: number[] = [];
+    const fIdx: number[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay, az, ahw] = pts[i];
+      const [bx, by, bz, bhw] = pts[i + 1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len;
+      const nz = dx / len;
+      const aThick = ay > 2.2 ? 0.9 : 0.25;
+      const bThick = by > 2.2 ? 0.9 : 0.25;
+      const base = i * 4;
+      fPos.push(
+        ax + nx * side * ahw, ay - aThick, az + nz * side * ahw,
+        ax + nx * side * ahw, ay + 0.015, az + nz * side * ahw,
+        bx + nx * side * bhw, by - bThick, bz + nz * side * bhw,
+        bx + nx * side * bhw, by + 0.015, bz + nz * side * bhw
+      );
+      fIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+    if (fPos.length > 0) {
+      const fGeo = new THREE.BufferGeometry();
+      fGeo.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+      fGeo.setIndex(fIdx);
+      fGeo.computeVertexNormals();
+      g.add(new THREE.Mesh(fGeo, underMat));
+    }
+  }
 
   // Low outer guardrail walls along mid-slope (open at merge gore and street apron!)
   for (const side of [-1, 1] as const) {
