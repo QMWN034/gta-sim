@@ -141,137 +141,84 @@ function buildContinuousRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat:
   const g = new THREE.Group();
   const pts = ramp.points;
   if (pts.length < 2) return g;
-  const topPos: number[] = [], uvs: number[] = [], idx: number[] = [];
-  const wallPos: number[] = [], wallIdx: number[] = [];
+
+  const topPos: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
   let dist = 0;
 
   for (let i = 0; i < pts.length; i++) {
     const [x, y, z] = pts[i];
-    const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
-    const dx = next[0] - prev[0], dz = next[2] - prev[2];
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = next[0] - prev[0];
+    const dz = next[2] - prev[2];
     const len = Math.hypot(dx, dz) || 1;
-    const nx = (-dz / len) * ramp.halfW, nz = (dx / len) * ramp.halfW;
+    const nx = (-dz / len) * ramp.halfW;
+    const nz = (dx / len) * ramp.halfW;
+
     if (i > 0) dist += Math.hypot(x - prev[0], z - prev[2]);
     topPos.push(x - nx, y, z - nz, x + nx, y, z + nz);
     uvs.push(0, dist * 0.05, 1, dist * 0.05);
+
     if (i < pts.length - 1) {
       const b = i * 2;
       idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
     }
-    for (const side of [-1, 1] as const) {
-      const tNorm = i / Math.max(1, pts.length - 1);
-      if (tNorm < 0.18 || tNorm > 0.82) continue;
-      const off = side * (ramp.halfW - 0.25);
-      const wx = x + (-dz / len) * off, wz = z + (dx / len) * off;
-      wallPos.push(wx, y, wz, wx, y + 1.15, wz);
-      if (i < pts.length - 1) {
-        const wb = i * 4 + (side === -1 ? 0 : 2);
-        wallIdx.push(wb, wb + 1, wb + 4, wb + 1, wb + 5, wb + 4);
-      }
-    }
   }
+
   const deckGeo = new THREE.BufferGeometry();
   deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPos, 3));
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   deckGeo.setIndex(idx);
   deckGeo.computeVertexNormals();
+
   const rMat = (mat as THREE.MeshStandardMaterial).clone();
   rMat.side = THREE.DoubleSide;
   g.add(new THREE.Mesh(deckGeo, rMat));
 
-  const wGeo = new THREE.BufferGeometry();
-  wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
-  wGeo.setIndex(wallIdx);
-  wGeo.computeVertexNormals();
-  const wMat = (wallMat as THREE.MeshStandardMaterial).clone();
-  wMat.side = THREE.DoubleSide;
-  g.add(new THREE.Mesh(wGeo, wMat));
+  for (const side of [-1, 1] as const) {
+    const wPos: number[] = [];
+    const wIdx: number[] = [];
+    let wCount = 0;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const tMid = (i + 0.5) / Math.max(1, pts.length - 1);
+      if (tMid < 0.2 || tMid > 0.8) continue;
+
+      const [ax, ay, az] = pts[i];
+      const [bx, by, bz] = pts[i + 1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz) || 1;
+      const off = side * (ramp.halfW - 0.25);
+      const ux = (-dz / len) * off;
+      const uz = (dx / len) * off;
+
+      const base = wCount * 4;
+      wPos.push(
+        ax + ux, ay, az + uz,
+        ax + ux, ay + 1.1, az + uz,
+        bx + ux, by, bz + uz,
+        bx + ux, by + 1.1, bz + uz
+      );
+      wIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      wCount++;
+    }
+
+    if (wPos.length > 0) {
+      const wGeo = new THREE.BufferGeometry();
+      wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+      wGeo.setIndex(wIdx);
+      wGeo.computeVertexNormals();
+      const wMat = wallMat.clone();
+      wMat.side = THREE.DoubleSide;
+      g.add(new THREE.Mesh(wGeo, wMat));
+    }
+  }
+
   return g;
 }
-
-export interface CrowdTrafficRig { update: (elapsed: number, dt: number) => void; }
-
-export function buildCityMeshes(params: {
-  roads: BakedRoad[];
-  corridors: RoadCorridor[];
-  walls: WallSegment[];
-  turnFillets: TurnFillet[];
-  intersections: Array<{ x: number; z: number; y: number }>;
-  boundaryLocks?: BoundaryLock[];
-  potholes?: PotholeSpot[];
-  constructionZones?: ConstructionZone[];
-  rampRibbons?: RampRibbon[];
-  piers?: PierSpot[];
-  highwaySigns?: HighwaySign[];
-  gardinerLights?: GardinerLight[];
-  buildings: BakedBuilding[];
-}) {
-  const group = new THREE.Group();
-  const roadMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  const getRoadMat = (isHighway: boolean, lanes: number, oneway: boolean) => {
-    const key = `${isHighway ? 1 : 0}:${lanes}:${oneway ? 1 : 0}`;
-    let m = roadMatCache.get(key);
-    if (!m) {
-      m = new THREE.MeshStandardMaterial({
-        map: makeRoadTexture(isHighway, lanes, oneway),
-        roughness: 0.88, metalness: 0.08, side: THREE.DoubleSide,
-        polygonOffset: true, polygonOffsetFactor: -2,
-      });
-      roadMatCache.set(key, m);
-    }
-    return m;
-  };
-
-  // Grass base + downtown sidewalk apron
-  const grassGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(2600, 2600).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.95 })
-  );
-  grassGround.position.set(0, 0.32, 0);
-  group.add(grassGround);
-
-  const sidewalkBase = new THREE.Mesh(
-    new THREE.PlaneGeometry(920, 420).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#4b525d', roughness: 0.92 })
-  );
-  sidewalkBase.position.set(0, 0.44, -15);
-  group.add(sidewalkBase);
-
-  const groundCorridors = params.corridors.filter((c) => !c.isElevated && !c.isRamp);
-
-
-  
-  const isNearIntersection = (x: number, z: number, pad = 12.5) =>
-    params.intersections.some((n) => Math.hypot(x - n.x, z - n.z) < pad);
-
-  const distToSegmentSq = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
-    const vx = bx - ax, vz = bz - az;
-    const lenSq = vx * vx + vz * vz || 1;
-    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
-    const cx = ax + t * vx, cz = az + t * vz;
-    return (px - cx) ** 2 + (pz - cz) ** 2;
-  };
-
-  const overlapsRoadOrRamp = (bx: number, bz: number, radius: number) => {
-    for (const c of params.corridors) {
-      const clear = (c.halfW || 6) + radius + 5.5;
-      if (distToSegmentSq(bx, bz, c.ax, c.az, c.bx, c.bz) < clear * clear) return true;
-    }
-    for (const rb of params.rampRibbons ?? []) {
-      const clear = (rb.halfW || 5) + radius + 6.5;
-      for (let i = 0; i < rb.points.length - 1; i++) {
-        const a = rb.points[i], b = rb.points[i + 1];
-        if (distToSegmentSq(bx, bz, a[0], a[2], b[0], b[2]) < clear * clear) return true;
-      }
-    }
-    return false;
-  };
-
-  const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.82 });
-  const pierMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.7, roughness: 0.35 });
-  const lampGlow = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-  const curbMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.78 });
 
   // 1. Roads + non-overlapping curbs
   for (const r of params.roads) {
@@ -305,12 +252,20 @@ export function buildCityMeshes(params: {
           const mx = (x + bx) * 0.5, mz = (z + bz) * 0.5;
           const yaw = Math.atan2(bx - x, bz - z);
           const ux = -dz / len, uz = dx / len;
-          const inIntersection = params.intersections.some(
-            (n) =>
-              Math.hypot(mx - n.x, mz - n.z) < 18 ||
-              Math.hypot(x - n.x, z - n.z) < 15 ||
-              Math.hypot(bx - n.x, bz - n.z) < 15
-          );
+          const inIntersection = params.intersections.some((n) => {
+            const q1x = x + (bx - x) * 0.25;
+            const q1z = z + (bz - z) * 0.25;
+            const q3x = x + (bx - x) * 0.75;
+            const q3z = z + (bz - z) * 0.75;
+            const r = halfW + 13.5;
+            return (
+              Math.hypot(mx - n.x, mz - n.z) < r ||
+              Math.hypot(x - n.x, z - n.z) < r ||
+              Math.hypot(bx - n.x, bz - n.z) < r ||
+              Math.hypot(q1x - n.x, q1z - n.z) < r ||
+              Math.hypot(q3x - n.x, q3z - n.z) < r
+            );
+          });
 
           if (!isHighway && !inIntersection) {
             for (const side of [-1, 1] as const) {
