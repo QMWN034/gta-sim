@@ -69,7 +69,7 @@ export function clampToCorridors(
     // while preventing ground roads from snapping you down mid-bridge
     const yDiff = Math.abs(y - refY);
     if (!seg.isRamp && yDiff > 4.2) continue;
-    const layerPenalty = seg.isRamp ? yDiff * 0.35 : yDiff * 2.5;
+    const layerPenalty = seg.isRamp ? yDiff * 1.4 + dist * 0.35 : yDiff * 2.2;
     const score = dist + layerPenalty;
 
     if (score < bestScore) {
@@ -81,6 +81,9 @@ export function clampToCorridors(
   if (!best) return null;
 
   const maxHalfW = Math.max(2.2, best.seg.halfW - 0.65);
+  if (best.seg.isRamp && best.dist > maxHalfW + 2.2) {
+    return null;
+  }
   if (best.dist > maxHalfW) {
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {

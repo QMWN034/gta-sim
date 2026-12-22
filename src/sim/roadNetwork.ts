@@ -148,7 +148,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       const pt = spec.deck[idx];
       if (!pt) continue;
       auxPts2D.push([pt[0], pt[1] + spec.zSide * 8.6]);
-      auxOpenings.push({ x: pt[0], z: pt[1], r: 34 });
+      auxOpenings.push({ x: pt[0], z: pt[1], r: 58 });
     }
     if (auxPts2D.length < 2) continue;
 
@@ -176,11 +176,14 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     const rawEndZ = splitPt[1] + spec.zDrop;
     const [endX, endZ] = snapToGroundCorridor(rawEndX, rawEndZ);
 
-    groundCorridors.push({
-      ax: endX, az: endZ, bx: rawEndX, bz: rawEndZ,
+    groundCorridors.push({ ax: endX, az: endZ, bx: rawEndX, bz: rawEndZ,
       yStart: 0.6, yEnd: 0.6, halfW: 5.2, name: spec.label,
       type: 'secondary', lanes: 2, oneway: false, isElevated: false, isRamp: false,
-    });
+     });
+    corridors.push({ ax: endX, az: endZ, bx: rawEndX, bz: rawEndZ,
+      yStart: 0.6, yEnd: 0.6, halfW: 5.2, name: spec.label,
+      type: 'secondary', lanes: 2, oneway: false, isElevated: false, isRamp: false,
+     });
 
     const steps = 28;
     const rampPts3D: Array<[number, number, number]> = [];
@@ -237,7 +240,11 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     const midX = (c.ax + c.bx) * 0.5, midZ = (c.az + c.bz) * 0.5;
     const nearRampEnd = rampRibbons.some((rb) => {
       const ep = rb.points[rb.points.length - 1];
-      return ep && Math.hypot(midX - ep[0], midZ - ep[2]) < 36;
+      const sp = rb.points[0];
+      return (
+        (ep && Math.hypot(midX - ep[0], midZ - ep[2]) < 56) ||
+        (sp && Math.hypot(midX - sp[0], midZ - sp[2]) < 56)
+      );
     });
     if (nearRampEnd || auxOpenings.some((m) => Math.hypot(midX - m.x, midZ - m.z) < m.r)) continue;
     const px = -dz / len, pz = dx / len;
