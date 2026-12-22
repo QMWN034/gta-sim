@@ -128,17 +128,17 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       const d = Math.hypot(cx - x, cz - z);
       if (d < bestD) { bestD = d; best = [cx, cz]; }
     }
-    return bestD < 110 ? best : [x, z];
+    return bestD < 42 ? best : [rawEndX, rawEndZ];
   };
 
   // Parallel auxiliary exit & entrance lanes beside live Gardiner decks + sloped ramps
-  const rampSpecs = [
-    { deck: wbPts, auxStart: 10, auxEnd: 16, dir: 1, zSide: -1, zDrop: -38, kind: 'exit' as const, label: 'EXIT - SPADINA AVE' },
-    { deck: ebPts, auxStart: 14, auxEnd: 20, dir: -1, zSide: 1, zDrop: 38, kind: 'entrance' as const, label: 'ENTRANCE - GARDINER E' },
-    { deck: wbPts, auxStart: 32, auxEnd: 38, dir: 1, zSide: -1, zDrop: -38, kind: 'exit' as const, label: 'EXIT - YORK / BAY ST' },
-    { deck: ebPts, auxStart: 36, auxEnd: 42, dir: -1, zSide: 1, zDrop: 38, kind: 'entrance' as const, label: 'ENTRANCE - YONGE / BAY' },
-    { deck: wbPts, auxStart: 54, auxEnd: 60, dir: 1, zSide: -1, zDrop: -38, kind: 'exit' as const, label: 'EXIT - JARVIS ST' },
-    { deck: ebPts, auxStart: 58, auxEnd: 64, dir: -1, zSide: 1, zDrop: 38, kind: 'entrance' as const, label: 'ENTRANCE - JARVIS ST' },
+    const rampSpecs = [
+    { deck: wbPts, auxStart: 10, auxEnd: 16, dir: 1, zSide: -1, zDrop: -34, kind: 'exit' as const, label: 'EXIT - SPADINA AVE' },
+    { deck: ebPts, auxStart: 14, auxEnd: 20, dir: 1, zSide: 1, zDrop: 34, kind: 'entrance' as const, label: 'ENTRANCE - SPADINA' },
+    { deck: wbPts, auxStart: 32, auxEnd: 38, dir: 1, zSide: -1, zDrop: -34, kind: 'exit' as const, label: 'EXIT - YORK / BAY ST' },
+    { deck: ebPts, auxStart: 36, auxEnd: 42, dir: 1, zSide: 1, zDrop: 34, kind: 'entrance' as const, label: 'ENTRANCE - YONGE / BAY' },
+    { deck: wbPts, auxStart: 54, auxEnd: 60, dir: 1, zSide: -1, zDrop: -34, kind: 'exit' as const, label: 'EXIT - JARVIS ST' },
+    { deck: ebPts, auxStart: 58, auxEnd: 64, dir: 1, zSide: 1, zDrop: 34, kind: 'entrance' as const, label: 'ENTRANCE - JARVIS ST' },
   ];
 
   let rampId = 910000;
@@ -172,7 +172,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       label: spec.label, color: spec.kind === 'exit' ? '#065f46' : '#1d4ed8', width: 7.4,
     });
 
-    const rawEndX = splitPt[0] + 145 * spec.dir;
+    const rawEndX = splitPt[0] + 115 * spec.dir;
     const rawEndZ = splitPt[1] + spec.zDrop;
     const [endX, endZ] = snapToGroundCorridor(rawEndX, rawEndZ);
 

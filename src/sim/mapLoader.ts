@@ -81,7 +81,7 @@ export function clampToCorridors(
   if (!best) return null;
 
   const maxHalfW = Math.max(2.2, best.seg.halfW - 0.65);
-  if (best.seg.isRamp && best.dist > maxHalfW + 2.2) {
+  if (best.seg.isRamp && best.dist > maxHalfW + 0.8) {
     return null;
   }
   if (best.dist > maxHalfW) {

@@ -285,7 +285,8 @@ export function buildCityMeshes(params: {
 
   const overlapsRoadOrRamp = (bx: number, bz: number, radius: number) => {
     for (const c of params.corridors) {
-      const clear = (c.halfW || 6) + radius + 5.5;
+      if (c.isElevated) continue;
+      const clear = (c.halfW || 6) + radius + 3.5;
       if (distToSegmentSq(bx, bz, c.ax, c.az, c.bx, c.bz) < clear * clear) return true;
     }
     for (const rb of params.rampRibbons ?? []) {
