@@ -104,41 +104,41 @@ export function resolveBarrierSlide(
   corridors: RoadCorridor[],
   intersections: Array<{ x: number; z: number; y: number }>
 ) {
-  let outX = x;
-  let outZ = z;
-  let hit = false;
+  let best: { cx: number; cz: number; dist: number; limit: number; inOpening: boolean } | null = null;
 
   for (const c of corridors) {
     const segY = (c.yStart + c.yEnd) * 0.5;
-    if (Math.abs(segY - y) > 3.2) continue;
+    if (Math.abs(segY - y) > 4.5) continue;
 
     const vx = c.bx - c.ax;
     const vz = c.bz - c.az;
     const lenSq = vx * vx + vz * vz;
     if (lenSq < 1e-4) continue;
 
-    const t = Math.max(0, Math.min(1, ((outX - c.ax) * vx + (outZ - c.az) * vz) / lenSq));
+    const t = Math.max(0, Math.min(1, ((x - c.ax) * vx + (z - c.az) * vz) / lenSq));
     const cx = c.ax + vx * t;
     const cz = c.az + vz * t;
+    const dist = Math.hypot(x - cx, z - cz);
+    const limit = Math.max(3.2, (c.halfW || 6) + radius * 0.5);
 
-    // Skip curb/barrier push inside intersection aprons or ramp merge throats
-    const inOpening =
-      c.isRamp ||
-      intersections.some((n) => Math.hypot(cx - n.x, cz - n.z) < (c.halfW || 5) + 12.5);
-    if (inOpening) continue;
-
-    const dx = outX - cx;
-    const dz = outZ - cz;
-    const dist = Math.hypot(dx, dz) || 1e-4;
-    const limit = Math.max(2.0, (c.halfW || 5) - radius * 0.35);
-
-    if (dist > limit) {
-      const push = dist - limit;
-      outX -= (dx / dist) * push;
-      outZ -= (dz / dist) * push;
-      hit = true;
+    if (!best || dist < best.dist) {
+      const inOpening =
+        c.isRamp ||
+        intersections.some((n) => Math.hypot(cx - n.x, cz - n.z) < (c.halfW || 6) + 14);
+      best = { cx, cz, dist, limit, inOpening };
     }
   }
 
-  return { x: outX, z: outZ, hit };
+  if (!best || best.inOpening || best.dist <= best.limit) {
+    return { x, z, hit: false };
+  }
+
+  const dx = x - best.cx;
+  const dz = z - best.cz;
+  const d = best.dist || 1e-4;
+  return {
+    x: best.cx + (dx / d) * best.limit,
+    z: best.cz + (dz / d) * best.limit,
+    hit: true,
+  };
 }
