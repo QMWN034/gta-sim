@@ -159,6 +159,8 @@ function buildContinuousRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat:
       idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
     }
     for (const side of [-1, 1] as const) {
+      const tNorm = i / Math.max(1, pts.length - 1);
+      if (tNorm < 0.18 || tNorm > 0.82) continue;
       const off = side * (ramp.halfW - 0.25);
       const wx = x + (-dz / len) * off, wz = z + (dx / len) * off;
       wallPos.push(wx, y, wz, wx, y + 1.15, wz);
@@ -236,6 +238,35 @@ export function buildCityMeshes(params: {
   group.add(sidewalkBase);
 
   const groundCorridors = params.corridors.filter((c) => !c.isElevated && !c.isRamp);
+
+
+  
+  const isNearIntersection = (x: number, z: number, pad = 12.5) =>
+    params.intersections.some((n) => Math.hypot(x - n.x, z - n.z) < pad);
+
+  const distToSegmentSq = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
+    const vx = bx - ax, vz = bz - az;
+    const lenSq = vx * vx + vz * vz || 1;
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
+    const cx = ax + t * vx, cz = az + t * vz;
+    return (px - cx) ** 2 + (pz - cz) ** 2;
+  };
+
+  const overlapsRoadOrRamp = (bx: number, bz: number, radius: number) => {
+    for (const c of params.corridors) {
+      const clear = (c.halfW || 6) + radius + 5.5;
+      if (distToSegmentSq(bx, bz, c.ax, c.az, c.bx, c.bz) < clear * clear) return true;
+    }
+    for (const rb of params.rampRibbons ?? []) {
+      const clear = (rb.halfW || 5) + radius + 6.5;
+      for (let i = 0; i < rb.points.length - 1; i++) {
+        const a = rb.points[i], b = rb.points[i + 1];
+        if (distToSegmentSq(bx, bz, a[0], a[2], b[0], b[2]) < clear * clear) return true;
+      }
+    }
+    return false;
+  };
+
   const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.82 });
   const pierMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
   const poleMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.7, roughness: 0.35 });
@@ -286,7 +317,7 @@ export function buildCityMeshes(params: {
               const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, segLen + 0.05), curbMat);
               curb.position.set(mx + ux * side * (halfW + 0.2), 0.72, mz + uz * side * (halfW + 0.2));
               curb.rotation.y = yaw;
-              group.add(curb);
+              group.add(curb); 
             }
           } else if (isHighway && y > 1.8) {
             const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.02, 1.35, segLen + 0.8), concreteDeckMat);
@@ -455,6 +486,13 @@ export function buildCityMeshes(params: {
   const roofMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85 });
 
   params.buildings.forEach((bldg, idx) => {
+    const anyB = bldg as unknown as Record<string, number | undefined>;
+    const bx = anyB.cx ?? anyB.x ?? 0;
+    const bz = anyB.cz ?? anyB.z ?? 0;
+    const bw = anyB.width ?? anyB.w ?? 14;
+    const bd = anyB.depth ?? anyB.d ?? 14;
+    const bRadius = Math.max(bw, bd) * 0.55;
+    if (overlapsRoadOrRamp(bx, bz, bRadius)) return;
     const fp = bldg.footprint || (bldg as { pts?: [number, number][] }).pts;
     if (!fp || fp.length < 3) return;
     let cx = 0, cz = 0;
