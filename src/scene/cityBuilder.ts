@@ -354,10 +354,27 @@ export function buildCityMeshes(params: {
 
           if (!isHighway && !inIntersection) {
             for (const side of [-1, 1] as const) {
+              const cx = mx + ux * side * (halfW + 0.2);
+              const cz = mz + uz * side * (halfW + 0.2);
+              const insideOtherRoad = params.roads.some((other) => {
+                if (other.id === r.id || (other.type ?? '').endsWith('_link')) return false;
+                if ((other.elevation ?? 0) > 2) return false;
+                const oPts = other.points;
+                if (!oPts || oPts.length < 2) return false;
+                const oHalf = ((other.width || (other.lanes || 2) * 3.8) * 0.5) + 1.8;
+                for (let k = 0; k < oPts.length - 1; k++) {
+                  const [ox1, oz1] = oPts[k], [ox2, oz2] = oPts[k + 1];
+                  const vx = ox2 - ox1, vz = oz2 - oz1, l2 = vx * vx + vz * vz || 1;
+                  const t = Math.max(0, Math.min(1, ((cx - ox1) * vx + (cz - oz1) * vz) / l2));
+                  if (Math.hypot(cx - (ox1 + vx * t), cz - (oz1 + vz * t)) < oHalf) return true;
+                }
+                return false;
+              });
+              if (insideOtherRoad) continue;
               const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, segLen + 0.05), curbMat);
-              curb.position.set(mx + ux * side * (halfW + 0.2), 0.72, mz + uz * side * (halfW + 0.2));
+              curb.position.set(cx, 0.72, cz);
               curb.rotation.y = yaw;
-              group.add(curb); 
+              group.add(curb);
             }
           } else if (isHighway && y > 1.8) {
             const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.02, 1.35, segLen + 0.8), concreteDeckMat);
