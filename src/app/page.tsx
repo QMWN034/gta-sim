@@ -77,7 +77,9 @@ function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: R
 }
 
 export default function Home() {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  
+  const intersectionsRef = useRef<Array<{ x: number; z: number; y: number }>>([]);
+const mountRef = useRef<HTMLDivElement | null>(null);
   const [vehicleId, setVehicleId] = useState<VehicleId>('coupe');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('sunset');
   const [camIdx, setCamIdx] = useState(0);
@@ -238,6 +240,7 @@ export default function Home() {
       .then((data) => {
         if (disposed) return;
         const clean = sanitizeRoadNetwork(data.roads);
+        intersectionsRef.current = clean.intersections ?? [];
         corridors = clean.corridors;
         potholes = clean.potholes ?? [];
         constructionZones = clean.constructionZones ?? [];
@@ -583,7 +586,7 @@ export default function Home() {
         if (corridors.length > 0) {
           const snapped = clampToCorridors(nextX, nextZ, carY, corridors);
           if (snapped) {
-            const slide = resolveBarrierSlide(nextX, nextZ, carY, 1.35, corridors, []);
+            const slide = resolveBarrierSlide(nextX, nextZ, carY, 1.35, corridors, intersectionsRef.current);
             nextX = slide.x;
             nextZ = slide.z;
             const targetY = snapped.seg.isRamp || snapped.seg.isElevated ? snapped.y + 0.04 : Math.min(snapped.y + 0.02, carY > 4.5 && snapped.y < 2 ? snapped.y + 0.02 : snapped.y + 0.02);
