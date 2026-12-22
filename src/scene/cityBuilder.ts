@@ -380,7 +380,7 @@ export function buildCityMeshes(params: {
               group.add(curb);
             }
           } else if (isHighway && y > 1.8) {
-            const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.02, 1.35, segLen + 0.8), concreteDeckMat);
+            const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.04, 1.15, segLen + 0.35), concreteDeckMat);
             slab.position.set(mx, y - 0.725, mz);
             slab.rotation.y = yaw;
             group.add(slab);
@@ -802,5 +802,219 @@ const prevCrowdUpdate = crowdRig.update;
     }
   };
 
+  
+  // __TORONTO_INFILL_PASS__
+  const infillRng = (seed: number) => {
+    const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  // Extra mid-rise & tower infill across empty grass sectors (keeps road/ramp clearance)
+  const infillMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.72, metalness: 0.2 });
+  const podiumMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.82, metalness: 0.12 });
+  let addedBldgs = 0;
+  for (let i = 0; i < 420 && addedBldgs < 110; i++) {
+    const bx = (infillRng(i * 3 + 1) - 0.5) * 760;
+    const bz = (infillRng(i * 3 + 2) - 0.5) * 420 - 30;
+    if (overlapsRoadOrRamp(bx, bz, 14)) continue;
+    const w = 14 + infillRng(i * 7 + 3) * 24;
+    const d = 14 + infillRng(i * 7 + 4) * 24;
+    const h = 16 + infillRng(i * 7 + 5) * 88;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), i % 3 === 0 ? podiumMat : infillMat);
+    mesh.position.set(bx, 0.44 + h * 0.5, bz);
+    group.add(mesh);
+    addedBldgs++;
+  }
+
+  // Pop-up shops (striped canopies + stalls) along ground corridors
+  const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
+  for (let i = 0; i < groundCorridors.length; i += 2) {
+    if (i > 260) break;
+    const c = groundCorridors[i];
+    const side = i % 4 === 0 ? 1 : -1;
+    const offset = (c.halfW || 6) + 5.2;
+    const dx = c.bx - c.ax, dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / len) * offset * side;
+    const nz = (dx / len) * offset * side;
+    const px = (c.ax + c.bx) * 0.5 + nx;
+    const pz = (c.az + c.bz) * 0.5 + nz;
+    if (isNearIntersection(px, pz, 15)) continue;
+
+    const stall = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 2.4, 3.0),
+      new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.85 })
+    );
+    stall.position.set(px, 1.8, pz);
+    stall.rotation.y = Math.atan2(dx, dz);
+    group.add(stall);
+  }
+
+  // Construction zones (orange barriers, cones, crane mast) on select ground blocks
+  const coneMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
+  const craneMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.6, metalness: 0.35 });
+  const zonesList = params.constructionZones ?? [];
+  for (let i = 0; i < Math.max(8, zonesList.length); i++) {
+    const zSrc = zonesList[i] ?? (() => {
+      const c = groundCorridors[(i * 19) % Math.max(1, groundCorridors.length)];
+      return c ? { x: (c.ax + c.bx) * 0.5 + 14, z: (c.az + c.bz) * 0.5 + 14, length: 18 } : null;
+    })();
+    if (!zSrc) continue;
+    const workGroup = new THREE.Group();
+    for (let k = -2; k <= 2; k++) {
+      const barrier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 0.7), coneMat);
+      barrier.position.set(k * 3.1, 1.1, 0);
+      workGroup.add(barrier);
+    }
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(2.2, 34, 2.2), craneMat);
+    mast.position.set(0, 17.5, -6);
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(28, 1.8, 1.8), craneMat);
+    jib.position.set(8, 34.5, -6);
+    workGroup.add(mast, jib);
+    workGroup.position.set(zSrc.x, 0.55, zSrc.z);
+    group.add(workGroup);
+  }
+
+  // Thousands of instanced pedestrians (right-hand/Canada sidewalk flow)
+  const pedCount = 3200;
+  const pedGeo = new THREE.CapsuleGeometry(0.28, 1.05, 3, 6);
+  const pedMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.8 });
+  const pedCrowd = new THREE.InstancedMesh(pedGeo, pedMat, pedCount);
+  pedCrowd.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const pedSeeds = Array.from({ length: pedCount }, (_, i) => {
+    const c = groundCorridors[i % Math.max(1, groundCorridors.length)];
+    const t = infillRng(i * 11 + 1);
+    const side = infillRng(i * 11 + 2) > 0.5 ? 1 : -1;
+    const spread = (c ? (c.halfW || 6) + 3.2 : 12) * side;
+    const ax = c ? c.ax : (infillRng(i) - 0.5) * 600;
+    const az = c ? c.az : (infillRng(i + 9) - 0.5) * 320;
+    const bx = c ? c.bx : ax + 40;
+    const bz = c ? c.bz : az;
+    const dx = bx - ax, dz = bz - az;
+    const len = Math.hypot(dx, dz) || 1;
+    return {
+      x: ax + dx * t + (-dz / len) * spread,
+      z: az + dz * t + (dx / len) * spread,
+      dirX: (dx / len) * (side > 0 ? 1 : -1),
+      dirZ: (dz / len) * (side > 0 ? 1 : -1),
+      speed: 1.1 + infillRng(i * 11 + 3) * 1.1,
+      phase: infillRng(i * 11 + 4) * Math.PI * 2,
+    };
+  });
+  const infillDummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  const infillPalette = ['#f8fafc', '#93c5fd', '#fca5a5', '#fde047', '#86efac', '#cbd5e1'];
+  for (let i = 0; i < pedCount; i++) {
+    const p0 = pedSeeds[i];
+    infillDummy.position.set(p0.x, 1.35, p0.z);
+    infillDummy.rotation.set(0, Math.atan2(p0.dirX, p0.dirZ), 0);
+    infillDummy.updateMatrix();
+    pedCrowd.setMatrixAt(i, infillDummy.matrix);
+    col.set(infillPalette[i % palette.length]);
+    pedCrowd.setColorAt(i, col);
+  }
+  pedCrowd.instanceMatrix.needsUpdate = true;
+  if (pedCrowd.instanceColor) pedCrowd.instanceColor.needsUpdate = true;
+  group.add(pedCrowd);
+
+  const prevUpdate = crowdRig.update;
+  crowdRig.update = (elapsed: number, dt: number) => {
+    prevUpdate(elapsed, dt);
+    const stepDt = Math.min(dt, 0.08);
+    for (let i = 0; i < pedCount; i++) {
+      const s = pedSeeds[i];
+      s.x += s.dirX * s.speed * stepDt;
+      s.z += s.dirZ * s.speed * stepDt;
+      if (Math.abs(s.x) > 460 || Math.abs(s.z) > 260) {
+        s.dirX *= -1;
+        s.dirZ *= -1;
+      }
+      infillDummy.position.set(s.x, 1.35 + Math.abs(Math.sin(elapsed * 5 + s.phase)) * 0.08, s.z);
+      infillDummy.rotation.set(0, Math.atan2(s.dirX, s.dirZ), 0);
+      infillDummy.updateMatrix();
+      pedCrowd.setMatrixAt(i, infillDummy.matrix);
+    }
+    pedCrowd.instanceMatrix.needsUpdate = true;
+  };
+  
+  
+  // __METRO_200K_STRIP_LAYER__
+  // Far-horizon instanced traffic/TTC flow strips (gives 200k metro density without 200k draw calls)
+  const stripCount = 1200;
+  const stripGeo = new THREE.BoxGeometry(1.6, 0.28, 4.4);
+  const stripMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+  const stripInst = new THREE.InstancedMesh(stripGeo, stripMat, stripCount);
+  stripInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const stripDummy = new THREE.Object3D();
+  const stripColor = new THREE.Color();
+  const stripAgents = Array.from({ length: stripCount }, (_, i) => {
+    const c = params.corridors[i % Math.max(1, params.corridors.length)];
+    const isTTC = i % 16 === 0;
+    const t = ((i * 0.61803398875) % 1);
+    const laneOffset = ((i % 3) - 1) * 2.6;
+    const baseY = c ? ((c.yStart + c.yEnd) * 0.5 + (c.isElevated ? 0.8 : 0.95)) : 1.0;
+    return {
+      ax: c ? c.ax : -300,
+      az: c ? c.az : 0,
+      bx: c ? c.bx : 300,
+      bz: c ? c.bz : 0,
+      t,
+      speed: (isTTC ? 0.045 : 0.085) + (i % 5) * 0.012,
+      laneOffset,
+      y: isTTC ? baseY + 0.5 : baseY,
+      isTTC,
+    };
+  });
+  for (let i = 0; i < stripCount; i++) {
+    const a = stripAgents[i];
+    stripDummy.position.set(a.ax + (a.bx - a.ax) * a.t, a.y, a.az + (a.bz - a.az) * a.t);
+    stripDummy.rotation.set(0, Math.atan2(a.bx - a.ax, a.bz - a.az), 0);
+    stripDummy.scale.set(a.isTTC ? 1.55 : 1, a.isTTC ? 2.4 : 1, a.isTTC ? 2.6 : 1);
+    stripDummy.updateMatrix();
+    stripInst.setMatrixAt(i, stripDummy.matrix);
+    stripColor.set(a.isTTC ? '#ef4444' : (i % 2 === 0 ? '#fef08a' : '#e2e8f0'));
+    stripInst.setColorAt(i, stripColor);
+  }
+  stripInst.instanceMatrix.needsUpdate = true;
+  if (stripInst.instanceColor) stripInst.instanceColor.needsUpdate = true;
+  group.add(stripInst);
+
+  // Live red / yellow / green signal beacons above intersection caps (visible from camera)
+  const beaconMeshes: Array<{ idx: number; mat: THREE.MeshBasicMaterial }> = [];
+  params.intersections.forEach((node, idx) => {
+    if (idx % 3 === 2) return; // stop-sign minor nodes stay red/stop
+    const mat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.7), mat);
+    head.position.set(node.x, (node.y || 0.6) + 7.2, node.z);
+    group.add(head);
+    beaconMeshes.push({ idx, mat });
+  });
+
+  const prevMetroUpdate = crowdRig.update;
+  crowdRig.update = (elapsed: number, dt: number) => {
+    prevMetroUpdate(elapsed, dt);
+    const step = Math.min(dt, 0.08);
+    for (let i = 0; i < stripCount; i++) {
+      const a = stripAgents[i];
+      a.t = (a.t + a.speed * step) % 1;
+      const dx = a.bx - a.ax, dz = a.bz - a.az;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = (-dz / len) * a.laneOffset;
+      const nz = (dx / len) * a.laneOffset;
+      stripDummy.position.set(a.ax + dx * a.t + nx, a.y, a.az + dz * a.t + nz);
+      stripDummy.rotation.set(0, Math.atan2(dx, dz), 0);
+      stripDummy.scale.set(a.isTTC ? 1.55 : 1, a.isTTC ? 2.4 : 1, a.isTTC ? 2.6 : 1);
+      stripDummy.updateMatrix();
+      stripInst.setMatrixAt(i, stripDummy.matrix);
+    }
+    stripInst.instanceMatrix.needsUpdate = true;
+
+    for (const b of beaconMeshes) {
+      const cycle = ((elapsed + b.idx * 3.7) % 24 + 24) % 24;
+      const color = cycle < 9 ? '#22c55e' : cycle < 11.5 ? '#eab308' : '#ef4444';
+      b.mat.color.set(color);
+    }
+  };
+  
   return { group, facadeMats, crowdRig };
 }
