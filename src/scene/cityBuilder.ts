@@ -500,14 +500,14 @@ export function buildCityMeshes(params: {
     const state = getIntersectionSignalState(idx, 0);
 
     // Solid black square cap directly on top of the intersection
-    const capSize = state.isStopSign ? 22 : 28;
+    const capSize = state.isStopSign ? 26 : 34;
     const capGeo = new THREE.PlaneGeometry(capSize, capSize).rotateX(-Math.PI / 2);
     const capMat = new THREE.MeshStandardMaterial({
       color: '#0b0f14',
       roughness: 0.92,
       metalness: 0.05,
       polygonOffset: true,
-      polygonOffsetFactor: -4,
+      polygonOffsetFactor: -8,
     });
     const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.set(node.x, (node.y || 0.6) + 0.06, node.z);
@@ -809,14 +809,47 @@ const prevCrowdUpdate = crowdRig.update;
     return x - Math.floor(x);
   };
 
-  const isClearOfAllCorridors = (bx: number, bz: number, pad: number) => {
+  const nearestCorridorInfo = (px: number, pz: number) => {
+    let bestDist = Infinity;
+    let bestHalfW = 7;
+    let bestNx = 1;
+    let bestNz = 0;
+    let bestTx = 0;
+    let bestTz = 1;
+    let bestX = px;
+    let bestZ = pz;
+    let bestElev = 0.6;
+
     for (const c of params.corridors) {
-      const d2 = distToSegmentSq(bx, bz, c.ax, c.az, c.bx, c.bz);
-      const clear = (c.halfW || 7) + pad;
-      if (d2 < clear * clear) return false;
+      const dx = c.bx - c.ax;
+      const dz = c.bz - c.az;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 1e-4) continue;
+      const t = Math.max(0, Math.min(1, ((px - c.ax) * dx + (pz - c.az) * dz) / lenSq));
+      const cx = c.ax + dx * t;
+      const cz = c.az + dz * t;
+      const d = Math.hypot(px - cx, pz - cz);
+      if (d < bestDist) {
+        const len = Math.sqrt(lenSq);
+        bestDist = d;
+        bestHalfW = c.halfW || 7;
+        bestTx = dx / len;
+        bestTz = dz / len;
+        bestNx = -bestTz;
+        bestNz = bestTx;
+        bestX = cx;
+        bestZ = cz;
+        bestElev = c.isElevated ? Math.max(c.yStart, c.yEnd) : 0.6;
+      }
     }
+    return { bestDist, bestHalfW, bestNx, bestNz, bestTx, bestTz, bestX, bestZ, bestElev };
+  };
+
+  const isClearOfAllCorridors = (bx: number, bz: number, pad: number) => {
+    const info = nearestCorridorInfo(bx, bz);
+    if (info.bestDist < info.bestHalfW + pad) return false;
     for (const rb of params.rampRibbons ?? []) {
-      const clear = (rb.halfW || 6) + pad + 4;
+      const clear = (rb.halfW || 6) + pad + 5;
       for (let i = 0; i < rb.points.length - 1; i++) {
         const a = rb.points[i], b = rb.points[i + 1];
         if (distToSegmentSq(bx, bz, a[0], a[2], b[0], b[2]) < clear * clear) return false;
@@ -825,10 +858,10 @@ const prevCrowdUpdate = crowdRig.update;
     return true;
   };
 
-  // Shared architectural materials (glass curtain walls, mullions, warm lit crowns)
+  // Architectural materials
   const glassMatA = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.22, metalness: 0.78 });
   const glassMatB = new THREE.MeshStandardMaterial({ color: '#273649', roughness: 0.3, metalness: 0.65 });
-  const stoneMat  = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78, metalness: 0.15 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78, metalness: 0.15 });
   const mullionMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.7 });
   const crownGlowMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
 
@@ -837,102 +870,100 @@ const prevCrowdUpdate = crowdRig.update;
     const arch = seed % 5;
     const baseW = 14 + infillRng(seed * 3 + 1) * 18;
     const baseD = 14 + infillRng(seed * 3 + 2) * 18;
-    const totalH = 26 + infillRng(seed * 3 + 3) * 105;
+    const totalH = 22 + infillRng(seed * 3 + 3) * 102;
 
     if (arch === 0) {
-      // CN-era podium + 3 stepped glass setbacks + fin ribs
-      const pH = Math.min(16, totalH * 0.22);
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.3, pH, baseD * 1.3), stoneMat);
+      const pH = Math.min(15, totalH * 0.22);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.28, pH, baseD * 1.28), stoneMat);
       pod.position.y = pH * 0.5;
       g.add(pod);
-
       let curY = pH;
-      const tiers = 3;
-      for (let t = 0; t < tiers; t++) {
+      for (let t = 0; t < 3; t++) {
         const frac = 1 - t * 0.22;
-        const h = (totalH - pH) / tiers;
+        const h = (totalH - pH) / 3;
         const tier = new THREE.Mesh(new THREE.BoxGeometry(baseW * frac, h, baseD * frac), t === 0 ? mat : glassMatA);
         tier.position.y = curY + h * 0.5;
         g.add(tier);
         curY += h;
       }
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.42, 3.2, baseD * 0.42), crownGlowMat);
-      crown.position.y = curY + 1.6;
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.42, 3.0, baseD * 0.42), crownGlowMat);
+      crown.position.y = curY + 1.5;
       g.add(crown);
     } else if (arch === 1) {
-      // Twin-slab Toronto condo with skybridge
       const sW = baseW * 0.44;
       const h1 = totalH * 0.85;
-      const h2 = totalH;
       const t1 = new THREE.Mesh(new THREE.BoxGeometry(sW, h1, baseD), mat);
       t1.position.set(-sW * 0.65, h1 * 0.5, 0);
-      const t2 = new THREE.Mesh(new THREE.BoxGeometry(sW, h2, baseD * 0.92), glassMatB);
-      t2.position.set(sW * 0.65, h2 * 0.5, 0);
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(sW * 0.9, 5.5, baseD * 0.45), mullionMat);
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(sW, totalH, baseD * 0.92), glassMatB);
+      t2.position.set(sW * 0.65, totalH * 0.5, 0);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(sW * 0.9, 5.2, baseD * 0.45), mullionMat);
       bridge.position.set(0, h1 * 0.65, 0);
       g.add(t1, t2, bridge);
     } else if (arch === 2) {
-      // Cantilevered / rotated upper volume + exoskeleton mullions
       const core = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.72, totalH * 0.95, baseD * 0.72), glassMatA);
       core.position.y = totalH * 0.475;
-      const bandCount = Math.max(3, Math.floor(totalH / 16));
-      for (let b = 1; b <= bandCount; b++) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.06, 1.3, baseD * 1.06), mullionMat);
-        rib.position.y = (totalH / (bandCount + 1)) * b;
+      g.add(core);
+      const bands = Math.max(3, Math.floor(totalH / 16));
+      for (let b = 1; b <= bands; b++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.06, 1.25, baseD * 1.06), mullionMat);
+        rib.position.y = (totalH / (bands + 1)) * b;
         g.add(rib);
       }
-      g.add(core);
     } else if (arch === 3) {
-      // Tapered / chamfered office block with spire
       const body = new THREE.Mesh(new THREE.CylinderGeometry(baseW * 0.42, baseW * 0.58, totalH * 0.86, 6), mat);
       body.position.y = totalH * 0.43;
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.4, totalH * 0.22, 6), mullionMat);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.35, totalH * 0.2, 6), mullionMat);
       spire.position.y = totalH * 0.96;
       g.add(body, spire);
     } else {
-      // L-shaped mid-rise terrace with rooftop mechanical penthouse
       const legA = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.15, totalH * 0.52, baseD * 0.52), stoneMat);
       legA.position.set(0, totalH * 0.26, -baseD * 0.25);
       const legB = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.52, totalH * 0.78, baseD * 1.1), mat);
       legB.position.set(-baseW * 0.3, totalH * 0.39, 0);
-      const pent = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.35, 4.5, baseD * 0.35), crownGlowMat);
-      pent.position.set(-baseW * 0.3, totalH * 0.78 + 2.25, 0);
+      const pent = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.35, 4.2, baseD * 0.35), crownGlowMat);
+      pent.position.set(-baseW * 0.3, totalH * 0.78 + 2.1, 0);
       g.add(legA, legB, pent);
     }
-
     return g;
   };
 
-  // Denser downtown-core infill (tighter radius so the city feels full, not empty grass)
+  // Spread-out stratified city blocks across the entire map (no single-corner clump)
+  const gridCols = 14;
+  const gridRows = 10;
   let addedBldgs = 0;
-  for (let i = 0; i < 1200 && addedBldgs < 240; i++) {
-    const angle = infillRng(i * 7 + 1) * Math.PI * 2;
-    const radius = 26 + Math.pow(infillRng(i * 7 + 2), 0.72) * 340;
-    const bx = Math.cos(angle) * radius;
-    const bz = Math.sin(angle) * radius * 0.62 - 20;
-    if (!isClearOfAllCorridors(bx, bz, 11)) continue;
+  for (let gx = 0; gx < gridCols; gx++) {
+    for (let gz = 0; gz < gridRows; gz++) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const seed = gx * 97 + gz * 31 + attempt * 7 + 13;
+        const cellX = ((gx + 0.15 + infillRng(seed) * 0.7) / gridCols - 0.5) * 1950;
+        const cellZ = ((gz + 0.15 + infillRng(seed + 3) * 0.7) / gridRows - 0.5) * 1120 - 80;
+        if (isNearIntersection(cellX, cellZ, 24)) continue;
+        if (!isClearOfAllCorridors(cellX, cellZ, 13)) continue;
 
-    const mat = facadeMats[addedBldgs % Math.max(1, facadeMats.length)];
-    const bGroup = makeArticulatedBuilding(i, mat);
-    bGroup.position.set(bx, 0.44, bz);
-    bGroup.rotation.y = Math.floor(infillRng(i * 7 + 9) * 4) * (Math.PI * 0.5);
-    group.add(bGroup);
-    addedBldgs++;
+        const mat = facadeMats[addedBldgs % Math.max(1, facadeMats.length)];
+        const bGroup = makeArticulatedBuilding(seed, mat);
+        bGroup.position.set(cellX, 0.44, cellZ);
+        bGroup.rotation.y = Math.floor(infillRng(seed + 5) * 4) * (Math.PI * 0.5);
+        group.add(bGroup);
+        addedBldgs++;
+        break;
+      }
+    }
   }
 
-  // Sidewalk apron / plaza pavers under downtown blocks so grass doesn't cut through
+  // Sidewalk pop-up stalls & pavers strictly outside road edges
+  const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
   const plazaMat = new THREE.MeshStandardMaterial({ color: '#3f4752', roughness: 0.9 });
   for (let i = 0; i < Math.min(groundCorridors.length, 320); i += 2) {
     const c = groundCorridors[i];
     const side = i % 4 === 0 ? 1 : -1;
     const dx = c.bx - c.ax, dz = c.bz - c.az;
     const len = Math.hypot(dx, dz) || 1;
-    const px = (c.ax + c.bx) * 0.5 + (-dz / len) * ((c.halfW || 6) + 5.2) * side;
-    const pz = (c.az + c.bz) * 0.5 + (dx / len) * ((c.halfW || 6) + 5.2) * side;
-    if (isNearIntersection(px, pz, 13)) continue;
+    const px = (c.ax + c.bx) * 0.5 + (-dz / len) * ((c.halfW || 6) + 5.6) * side;
+    const pz = (c.az + c.bz) * 0.5 + (dx / len) * ((c.halfW || 6) + 5.6) * side;
+    if (isNearIntersection(px, pz, 14) || !isClearOfAllCorridors(px, pz, 2.2)) continue;
 
     if (i % 3 === 0) {
-      const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
       const stall = new THREE.Mesh(
         new THREE.BoxGeometry(4.4, 2.5, 3.2),
         new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.78 })
@@ -941,7 +972,7 @@ const prevCrowdUpdate = crowdRig.update;
       stall.rotation.y = Math.atan2(dx, dz);
       group.add(stall);
     } else {
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.16, Math.min(24, len * 0.7)), plazaMat);
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, Math.min(22, len * 0.68)), plazaMat);
       pad.position.set(px, 0.56, pz);
       pad.rotation.y = Math.atan2(dx, dz);
       group.add(pad);
@@ -954,8 +985,8 @@ const prevCrowdUpdate = crowdRig.update;
   const zonesList = params.constructionZones ?? [];
   for (let i = 0; i < Math.max(8, zonesList.length); i++) {
     const c = groundCorridors[(i * 19) % Math.max(1, groundCorridors.length)];
-    const zSrc = zonesList[i] ?? (c ? { x: (c.ax + c.bx) * 0.5 + 14, z: (c.az + c.bz) * 0.5 + 14 } : null);
-    if (!zSrc || !isClearOfAllCorridors(zSrc.x, zSrc.z, 8)) continue;
+    const zSrc = zonesList[i] ?? (c ? { x: (c.ax + c.bx) * 0.5 + 16, z: (c.az + c.bz) * 0.5 + 16 } : null);
+    if (!zSrc || !isClearOfAllCorridors(zSrc.x, zSrc.z, 9)) continue;
     const workGroup = new THREE.Group();
     for (let k = -2; k <= 2; k++) {
       const barrier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 0.7), coneMat);
@@ -971,44 +1002,82 @@ const prevCrowdUpdate = crowdRig.update;
     group.add(workGroup);
   }
 
-  // Instanced sidewalk pedestrians (3,200 agents)
-  const pedCount = 3200;
-  const pedGeo = new THREE.CapsuleGeometry(0.28, 1.05, 3, 6);
-  const pedMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.8 });
-  const pedCrowd = new THREE.InstancedMesh(pedGeo, pedMat, pedCount);
-  pedCrowd.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Cooler multi-part instanced pedestrians, strictly snapped to ROAD EDGES (never middle/lanes)
+  const pedCount = 2600;
+  const torsoGeo = new THREE.BoxGeometry(0.56, 0.92, 0.34);
+  const headGeo = new THREE.SphereGeometry(0.22, 6, 6);
+  const pedMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.75 });
+  const headMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.8 });
+  const pedTorso = new THREE.InstancedMesh(torsoGeo, pedMat, pedCount);
+  const pedHead = new THREE.InstancedMesh(headGeo, headMat, pedCount);
+  pedTorso.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  pedHead.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const snapToRoadEdge = (c: RoadCorridor, t: number, side: 1 | -1, edgeMargin: number) => {
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    const tx = dx / len;
+    const tz = dz / len;
+    const nx = -tz;
+    const nz = tx;
+    const distFromCenter = (c.halfW || 7) + edgeMargin;
+    return {
+      x: c.ax + dx * t + nx * distFromCenter * side,
+      z: c.az + dz * t + nz * distFromCenter * side,
+      dirX: tx * side,
+      dirZ: tz * side,
+      y: c.isElevated ? Math.max(c.yStart, c.yEnd) + 0.5 : 1.05,
+    };
+  };
+
   const pedSeeds = Array.from({ length: pedCount }, (_, i) => {
     const c = groundCorridors[i % Math.max(1, groundCorridors.length)];
-    const t = infillRng(i * 11 + 1);
-    const side = infillRng(i * 11 + 2) > 0.5 ? 1 : -1;
-    const spread = (c ? (c.halfW || 6) + 3.4 : 14) * side;
-    const dx = c ? c.bx - c.ax : 40;
-    const dz = c ? c.bz - c.az : 0;
-    const len = Math.hypot(dx, dz) || 1;
+    const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    const edgeMargin = 3.2 + infillRng(i * 13 + 2) * 2.4;
+    const t = infillRng(i * 13 + 1);
+    const pos = c
+      ? snapToRoadEdge(c, t, side, edgeMargin)
+      : { x: -240, z: 0, dirX: 1, dirZ: 0, y: 1.05 };
     return {
-      x: (c ? c.ax : -200) + dx * t + (-dz / len) * spread,
-      z: (c ? c.az : 0) + dz * t + (dx / len) * spread,
-      dirX: (dx / len) * (side > 0 ? 1 : -1),
-      dirZ: (dz / len) * (side > 0 ? 1 : -1),
-      speed: 1.1 + infillRng(i * 11 + 3) * 1.0,
-      phase: infillRng(i * 11 + 4) * Math.PI * 2,
+      cIdx: i % Math.max(1, groundCorridors.length),
+      t,
+      side,
+      edgeMargin,
+      x: pos.x,
+      z: pos.z,
+      y: pos.y,
+      dirX: pos.dirX,
+      dirZ: pos.dirZ,
+      speed: 0.012 + infillRng(i * 13 + 3) * 0.014,
+      phase: infillRng(i * 13 + 4) * Math.PI * 2,
     };
   });
+
   const infillDummy = new THREE.Object3D();
+  const headDummy = new THREE.Object3D();
   const infillColor = new THREE.Color();
-  const infillPalette = ['#f8fafc', '#93c5fd', '#fca5a5', '#fde047', '#86efac', '#cbd5e1'];
+  const infillPalette = ['#38bdf8', '#f97316', '#a855f7', '#22c55e', '#f43f5e', '#eab308', '#e2e8f0'];
+
   for (let i = 0; i < pedCount; i++) {
-    const p0 = pedSeeds[i];
-    infillDummy.position.set(p0.x, 1.35, p0.z);
-    infillDummy.rotation.set(0, Math.atan2(p0.dirX, p0.dirZ), 0);
+    const s = pedSeeds[i];
+    const yaw = Math.atan2(s.dirX, s.dirZ);
+    infillDummy.position.set(s.x, s.y, s.z);
+    infillDummy.rotation.set(0, yaw, 0);
     infillDummy.updateMatrix();
-    pedCrowd.setMatrixAt(i, infillDummy.matrix);
+    pedTorso.setMatrixAt(i, infillDummy.matrix);
     infillColor.set(infillPalette[i % infillPalette.length]);
-    pedCrowd.setColorAt(i, infillColor);
+    pedTorso.setColorAt(i, infillColor);
+
+    headDummy.position.set(s.x, s.y + 0.72, s.z);
+    headDummy.rotation.set(0, yaw, 0);
+    headDummy.updateMatrix();
+    pedHead.setMatrixAt(i, headDummy.matrix);
   }
-  pedCrowd.instanceMatrix.needsUpdate = true;
-  if (pedCrowd.instanceColor) pedCrowd.instanceColor.needsUpdate = true;
-  group.add(pedCrowd);
+  pedTorso.instanceMatrix.needsUpdate = true;
+  pedHead.instanceMatrix.needsUpdate = true;
+  if (pedTorso.instanceColor) pedTorso.instanceColor.needsUpdate = true;
+  group.add(pedTorso, pedHead);
 
   const prevPedUpdate = crowdRig.update;
   crowdRig.update = (elapsed: number, dt: number) => {
@@ -1016,18 +1085,29 @@ const prevCrowdUpdate = crowdRig.update;
     const stepDt = Math.min(dt, 0.08);
     for (let i = 0; i < pedCount; i++) {
       const s = pedSeeds[i];
-      s.x += s.dirX * s.speed * stepDt;
-      s.z += s.dirZ * s.speed * stepDt;
-      if (Math.abs(s.x) > 420 || Math.abs(s.z) > 220) {
-        s.dirX *= -1;
-        s.dirZ *= -1;
-      }
-      infillDummy.position.set(s.x, 1.35 + Math.abs(Math.sin(elapsed * 5 + s.phase)) * 0.08, s.z);
-      infillDummy.rotation.set(0, Math.atan2(s.dirX, s.dirZ), 0);
+      const c = groundCorridors[s.cIdx];
+      if (!c) continue;
+      s.t += s.speed * stepDt * s.side;
+      if (s.t > 0.96) { s.t = 0.96; s.side = -1; }
+      if (s.t < 0.04) { s.t = 0.04; s.side = 1; }
+      const pos = snapToRoadEdge(c, s.t, s.side, s.edgeMargin);
+      s.x = pos.x;
+      s.z = pos.z;
+      const bob = Math.abs(Math.sin(elapsed * 5.2 + s.phase)) * 0.1;
+      const yaw = Math.atan2(pos.dirX, pos.dirZ);
+
+      infillDummy.position.set(s.x, pos.y + bob, s.z);
+      infillDummy.rotation.set(0, yaw, 0);
       infillDummy.updateMatrix();
-      pedCrowd.setMatrixAt(i, infillDummy.matrix);
+      pedTorso.setMatrixAt(i, infillDummy.matrix);
+
+      headDummy.position.set(s.x, pos.y + 0.72 + bob, s.z);
+      headDummy.rotation.set(0, yaw, 0);
+      headDummy.updateMatrix();
+      pedHead.setMatrixAt(i, headDummy.matrix);
     }
-    pedCrowd.instanceMatrix.needsUpdate = true;
+    pedTorso.instanceMatrix.needsUpdate = true;
+    pedHead.instanceMatrix.needsUpdate = true;
   };
 
   // __METRO_200K_STRIP_LAYER__
