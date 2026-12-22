@@ -342,7 +342,7 @@ export function buildCityMeshes(params: {
             const q1z = z + (bz - z) * 0.25;
             const q3x = x + (bx - x) * 0.75;
             const q3z = z + (bz - z) * 0.75;
-            const r = halfW + 13.5;
+            const r = halfW + 28;
             return (
               Math.hypot(mx - n.x, mz - n.z) < r ||
               Math.hypot(x - n.x, z - n.z) < r ||
@@ -371,6 +371,8 @@ export function buildCityMeshes(params: {
                 return false;
               });
               if (insideOtherRoad) continue;
+              const nearAnyNode = params.intersections.some((n) => Math.hypot(cx - n.x, cz - n.z) < 34);
+              if (nearAnyNode) continue;
               const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, segLen + 0.05), curbMat);
               curb.position.set(cx, 0.72, cz);
               curb.rotation.y = yaw;
