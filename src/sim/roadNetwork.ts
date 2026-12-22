@@ -148,7 +148,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       const pt = spec.deck[idx];
       if (!pt) continue;
       auxPts2D.push([pt[0], pt[1] + spec.zSide * 8.6]);
-      auxOpenings.push({ x: pt[0], z: pt[1], r: 16 });
+      auxOpenings.push({ x: pt[0], z: pt[1], r: 34 });
     }
     if (auxPts2D.length < 2) continue;
 
@@ -235,7 +235,11 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     if (!c.isElevated) continue;
     const dx = c.bx - c.ax, dz = c.bz - c.az, len = Math.hypot(dx, dz) || 1;
     const midX = (c.ax + c.bx) * 0.5, midZ = (c.az + c.bz) * 0.5;
-    if (auxOpenings.some((m) => Math.hypot(midX - m.x, midZ - m.z) < m.r)) continue;
+    const nearRampEnd = rampRibbons.some((rb) => {
+      const ep = rb.points[rb.points.length - 1];
+      return ep && Math.hypot(midX - ep[0], midZ - ep[2]) < 36;
+    });
+    if (nearRampEnd || auxOpenings.some((m) => Math.hypot(midX - m.x, midZ - m.z) < m.r)) continue;
     const px = -dz / len, pz = dx / len;
     for (const side of [-1, 1] as const) {
       const off = side * (c.halfW - 0.25);

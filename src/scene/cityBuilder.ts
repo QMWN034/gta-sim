@@ -274,7 +274,12 @@ export function buildCityMeshes(params: {
           const mx = (x + bx) * 0.5, mz = (z + bz) * 0.5;
           const yaw = Math.atan2(bx - x, bz - z);
           const ux = -dz / len, uz = dx / len;
-          const inIntersection = params.intersections.some((n) => Math.hypot(mx - n.x, mz - n.z) < 16);
+          const inIntersection = params.intersections.some(
+            (n) =>
+              Math.hypot(mx - n.x, mz - n.z) < 18 ||
+              Math.hypot(x - n.x, z - n.z) < 15 ||
+              Math.hypot(bx - n.x, bz - n.z) < 15
+          );
 
           if (!isHighway && !inIntersection) {
             for (const side of [-1, 1] as const) {
@@ -468,16 +473,16 @@ export function buildCityMeshes(params: {
   });
 
   // 5. Dense street sprites along sidewalks
-  for (let i = 0; i < Math.min(900, groundCorridors.length * 4); i++) {
+  for (let i = 0; i < Math.min(2200, groundCorridors.length * 8); i++) {
     const c = groundCorridors[i % groundCorridors.length];
     const t = ((i * 0.29) % 1);
     const dx = c.bx - c.ax, dz = c.bz - c.az, len = Math.hypot(dx, dz) || 1;
     const ux = -dz / len, uz = dx / len;
     const side = i % 2 === 0 ? 1 : -1;
-    const mat = new THREE.SpriteMaterial({ map: makeStreetSpriteTexture(i), transparent: true });
+    const mat = new THREE.SpriteMaterial({ map: makeStreetSpriteTexture(i), transparent: true, fog: false, depthWrite: false });
     const sp = new THREE.Sprite(mat);
-    sp.position.set(c.ax + dx * t + ux * side * (c.halfW + 2.2), 1.55, c.az + dz * t + uz * side * (c.halfW + 2.2));
-    sp.scale.set(1.4, 1.8, 1);
+    sp.position.set(c.ax + dx * t + ux * side * (c.halfW + 2.6), 2.1, c.az + dz * t + uz * side * (c.halfW + 2.6));
+    sp.scale.set(2.1, 2.7, 1);
     group.add(sp);
   }
 
@@ -488,7 +493,7 @@ export function buildCityMeshes(params: {
   const zones = params.constructionZones ?? [];
 
   const CAR_COUNT = 24000;
-  const PED_COUNT = 30000;
+  const PED_COUNT = 48000;
 
   const carInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.85, 1.15, 4.1), new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.6 }), CAR_COUNT);
   carInst.frustumCulled = false;
@@ -559,7 +564,7 @@ export function buildCityMeshes(params: {
         const dx = c.bx - c.ax, dz = c.bz - c.az, len = Math.hypot(dx, dz) || 1;
         const x = c.ax + dx * a.t + (-dz / len) * a.laneOff;
         const z = c.az + dz * a.t + (dx / len) * a.laneOff;
-        dummy.position.set(x, 1.4, z);
+        dummy.position.set(x, 1.75, z);
         dummy.rotation.set(0, Math.atan2(dx * a.dir, dz * a.dir), 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
