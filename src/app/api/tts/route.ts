@@ -10,11 +10,12 @@ export async function POST(req: Request) {
 
   try {
     const { text, voiceId } = (await req.json()) as { text?: string; voiceId?: string };
-    if (!text || !voiceId) {
+    const resolvedVoiceId = voiceId || "pNInz6obpgDQGcFmaJgB";
+    if (!text || !resolvedVoiceId) {
       return NextResponse.json({ error: 'Missing text or voiceId' }, { status: 400 });
     }
 
-    const cacheKey = `${voiceId}:${text}`;
+    const cacheKey = `${resolvedVoiceId}:${text}`;
     const cached = audioCache.get(cacheKey);
     if (cached) {
       return new Response(cached, {
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     }
 
     const client = new ElevenLabsClient({ apiKey: process.env.ELEVENLABS_API_KEY });
-    const stream = await client.textToSpeech.convert(voiceId, {
+    const stream = await client.textToSpeech.convert(resolvedVoiceId, {
       text,
       modelId: 'eleven_turbo_v2_5',
       outputFormat: 'mp3_44100_128',

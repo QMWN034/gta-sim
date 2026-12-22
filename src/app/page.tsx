@@ -253,6 +253,8 @@ export default function Home() {
           potholes,
           constructionZones,
           piers: clean.piers,
+          highwaySigns: clean.highwaySigns,
+          gardinerLights: clean.gardinerLights,
           rampRibbons: clean.rampRibbons,
           buildings: safeBuildings,
         });
@@ -328,6 +330,12 @@ export default function Home() {
     let comboStep = 0;
     const keys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === '7') {
+        setDemerits(0);
+        impoundRef.current = 0;
+        setImpoundSec(0);
+        return;
+      }
       const k = e.key.toLowerCase();
       keys.add(k);
       if (k === 'c') setCamIdx((prev) => (prev + 1) % CAMERA_MODES.length);
