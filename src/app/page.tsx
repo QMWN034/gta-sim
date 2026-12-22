@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { clampToCorridors, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
+import { clampToCorridors, resolveBarrierSlide, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
 import type { ConstructionZone, PotholeSpot, RampRibbon } from '@/sim/roadNetwork';
 import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { buildCityMeshes } from '@/scene/cityBuilder';
@@ -583,9 +583,11 @@ export default function Home() {
         if (corridors.length > 0) {
           const snapped = clampToCorridors(nextX, nextZ, carY, corridors);
           if (snapped) {
-            nextX = snapped.x;
-            nextZ = snapped.z;
-            carY += (snapped.y + 0.02 - carY) * Math.min(1, dt * 18);
+            const slide = resolveBarrierSlide(nextX, nextZ, carY, 1.35, corridors, []);
+            nextX = slide.x;
+            nextZ = slide.z;
+            const targetY = snapped.seg.isRamp || snapped.seg.isElevated ? snapped.y + 0.04 : Math.min(snapped.y + 0.02, carY > 4.5 && snapped.y < 2 ? snapped.y + 0.02 : snapped.y + 0.02);
+            carY += (targetY - carY) * Math.min(1, dt * 18);
 
             const segDx = snapped.seg.bx - snapped.seg.ax;
             const segDz = snapped.seg.bz - snapped.seg.az;
