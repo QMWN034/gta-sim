@@ -397,14 +397,33 @@ export function buildCityMeshes(params: {
   }
 
   for (const hs of params.highwaySigns ?? []) {
-    const gantry = new THREE.Mesh(new THREE.BoxGeometry(hs.width + 2.2, 0.42, 0.42), poleMat);
-    gantry.position.set(hs.x, hs.y, hs.z);
-    gantry.rotation.y = hs.yaw;
+    const side = -1;
+    const edgeOffset = hs.width * 0.5 + 0.35;
+    const ux = Math.cos(hs.yaw);
+    const uz = -Math.sin(hs.yaw);
+
+    const postHeight = 4.6;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.36, postHeight, 0.36), poleMat);
+    post.position.set(
+      hs.x + ux * side * edgeOffset,
+      hs.y - postHeight * 0.5 + 0.92,
+      hs.z + uz * side * edgeOffset
+    );
+    post.rotation.y = hs.yaw;
+
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.24, 0.28), poleMat);
+    bracket.position.set(
+      hs.x + ux * side * (hs.width * 0.5 - 0.1),
+      hs.y + 0.92,
+      hs.z + uz * side * (hs.width * 0.5 - 0.1)
+    );
+    bracket.rotation.y = hs.yaw;
+
     const boardMat = new THREE.MeshBasicMaterial({ map: makeSignTexture(hs.label, hs.color), side: THREE.DoubleSide });
     const board = new THREE.Mesh(new THREE.PlaneGeometry(hs.width, 1.85), boardMat);
     board.position.set(hs.x, hs.y, hs.z);
     board.rotation.y = hs.yaw;
-    group.add(gantry, board);
+    group.add(post, bracket, board);
   }
 
   // Smooth ramps & turnaround loops
@@ -432,7 +451,7 @@ export function buildCityMeshes(params: {
   params.intersections.forEach((node, idx) => {
     const padSize = 18;
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(padSize, padSize).rotateX(-Math.PI / 2), padMat);
-    pad.position.set(node.x, 0.59, node.z);
+    pad.position.set(node.x, 0.62, node.z);
     group.add(pad);
 
     for (let s = -4; s <= 4; s += 2) {
@@ -526,12 +545,16 @@ export function buildCityMeshes(params: {
   const roofMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85 });
 
   params.buildings.forEach((bldg, idx) => {
-    const anyB = bldg as unknown as Record<string, number | undefined>;
-    const bx = anyB.cx ?? anyB.x ?? 0;
-    const bz = anyB.cz ?? anyB.z ?? 0;
-    const bw = anyB.width ?? anyB.w ?? 14;
-    const bd = anyB.depth ?? anyB.d ?? 14;
-    const bRadius = Math.max(bw, bd) * 0.55;
+    const poly = bldg.footprint ?? bldg.pts ?? [];
+    if (!poly.length) return;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [px, pz] of poly) {
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+    }
+    const bx = (minX + maxX) * 0.5;
+    const bz = (minZ + maxZ) * 0.5;
+    const bRadius = Math.max(maxX - minX, maxZ - minZ) * 0.5;
     if (overlapsRoadOrRamp(bx, bz, bRadius)) return;
     const fp = bldg.footprint || (bldg as { pts?: [number, number][] }).pts;
     if (!fp || fp.length < 3) return;
