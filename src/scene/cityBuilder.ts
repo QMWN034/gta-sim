@@ -381,7 +381,7 @@ export function buildCityMeshes(params: {
             }
           } else if (isHighway && y > 1.8) {
             const slab = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.04, 1.15, segLen + 0.35), concreteDeckMat);
-            slab.position.set(mx, y - 0.725, mz);
+            slab.position.set(mx, y - 0.56, mz);
             slab.rotation.y = yaw;
             group.add(slab);
           }
@@ -816,7 +816,7 @@ const prevCrowdUpdate = crowdRig.update;
       if (d2 < clear * clear) return false;
     }
     for (const rb of params.rampRibbons ?? []) {
-      const clear = (rb.halfW || 6) + pad + 6;
+      const clear = (rb.halfW || 6) + pad + 4;
       for (let i = 0; i < rb.points.length - 1; i++) {
         const a = rb.points[i], b = rb.points[i + 1];
         if (distToSegmentSq(bx, bz, a[0], a[2], b[0], b[2]) < clear * clear) return false;
@@ -825,109 +825,154 @@ const prevCrowdUpdate = crowdRig.update;
     return true;
   };
 
-  // Varied textured Toronto blocks (reuses existing facadeMats + podium/crown accents, never plain black)
-  const crownMat = new THREE.MeshStandardMaterial({
-    color: '#cbd5e1',
-    emissive: '#38bdf8',
-    emissiveIntensity: 0.22,
-    roughness: 0.35,
-    metalness: 0.65,
-  });
-  const podiumTrimMat = new THREE.MeshStandardMaterial({
-    color: '#64748b',
-    roughness: 0.72,
-    metalness: 0.25,
-  });
+  // Shared architectural materials (glass curtain walls, mullions, warm lit crowns)
+  const glassMatA = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.22, metalness: 0.78 });
+  const glassMatB = new THREE.MeshStandardMaterial({ color: '#273649', roughness: 0.3, metalness: 0.65 });
+  const stoneMat  = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78, metalness: 0.15 });
+  const mullionMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.7 });
+  const crownGlowMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
 
-  let addedBldgs = 0;
-  for (let i = 0; i < 650 && addedBldgs < 130; i++) {
-    const bx = (infillRng(i * 5 + 1) - 0.5) * 720;
-    const bz = (infillRng(i * 5 + 2) - 0.5) * 360 - 45;
-    if (!isClearOfAllCorridors(bx, bz, 22)) continue;
+  const makeArticulatedBuilding = (seed: number, mat: THREE.Material) => {
+    const g = new THREE.Group();
+    const arch = seed % 5;
+    const baseW = 14 + infillRng(seed * 3 + 1) * 18;
+    const baseD = 14 + infillRng(seed * 3 + 2) * 18;
+    const totalH = 26 + infillRng(seed * 3 + 3) * 105;
 
-    const style = i % 4; // 0: glass tower, 1: podium + tower, 2: stepped mid-rise, 3: twin-fin block
-    const w = 16 + infillRng(i * 5 + 3) * 20;
-    const d = 16 + infillRng(i * 5 + 4) * 20;
-    const h = 24 + infillRng(i * 5 + 5) * 96;
-    const mat = facadeMats[addedBldgs % Math.max(1, facadeMats.length)];
-    const bGroup = new THREE.Group();
+    if (arch === 0) {
+      // CN-era podium + 3 stepped glass setbacks + fin ribs
+      const pH = Math.min(16, totalH * 0.22);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.3, pH, baseD * 1.3), stoneMat);
+      pod.position.y = pH * 0.5;
+      g.add(pod);
 
-    if (style === 1) {
-      const podH = Math.min(18, h * 0.3);
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(w * 1.25, podH, d * 1.25), [podiumTrimMat, mat, mat, mat, mat, mat]);
-      pod.position.set(0, podH * 0.5, 0);
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, h - podH, d * 0.82), [crownMat, mat, mat, mat, mat, mat]);
-      tower.position.set(0, podH + (h - podH) * 0.5, 0);
-      bGroup.add(pod, tower);
-    } else if (style === 2) {
-      const lower = new THREE.Mesh(new THREE.BoxGeometry(w * 1.1, h * 0.55, d * 1.1), [podiumTrimMat, mat, mat, mat, mat, mat]);
-      lower.position.set(0, h * 0.275, 0);
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.65, h * 0.45, d * 0.65), [crownMat, mat, mat, mat, mat, mat]);
-      upper.position.set(w * 0.1, h * 0.55 + h * 0.225, 0);
-      bGroup.add(lower, upper);
-    } else {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [crownMat, mat, mat, mat, mat, mat]);
-      body.position.set(0, h * 0.5, 0);
-      bGroup.add(body);
-      if (style === 3 && h > 65) {
-        const spire = new THREE.Mesh(new THREE.BoxGeometry(w * 0.18, 14, d * 0.18), crownMat);
-        spire.position.set(0, h + 7, 0);
-        bGroup.add(spire);
+      let curY = pH;
+      const tiers = 3;
+      for (let t = 0; t < tiers; t++) {
+        const frac = 1 - t * 0.22;
+        const h = (totalH - pH) / tiers;
+        const tier = new THREE.Mesh(new THREE.BoxGeometry(baseW * frac, h, baseD * frac), t === 0 ? mat : glassMatA);
+        tier.position.y = curY + h * 0.5;
+        g.add(tier);
+        curY += h;
       }
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.42, 3.2, baseD * 0.42), crownGlowMat);
+      crown.position.y = curY + 1.6;
+      g.add(crown);
+    } else if (arch === 1) {
+      // Twin-slab Toronto condo with skybridge
+      const sW = baseW * 0.44;
+      const h1 = totalH * 0.85;
+      const h2 = totalH;
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(sW, h1, baseD), mat);
+      t1.position.set(-sW * 0.65, h1 * 0.5, 0);
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(sW, h2, baseD * 0.92), glassMatB);
+      t2.position.set(sW * 0.65, h2 * 0.5, 0);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(sW * 0.9, 5.5, baseD * 0.45), mullionMat);
+      bridge.position.set(0, h1 * 0.65, 0);
+      g.add(t1, t2, bridge);
+    } else if (arch === 2) {
+      // Cantilevered / rotated upper volume + exoskeleton mullions
+      const core = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.72, totalH * 0.95, baseD * 0.72), glassMatA);
+      core.position.y = totalH * 0.475;
+      const bandCount = Math.max(3, Math.floor(totalH / 16));
+      for (let b = 1; b <= bandCount; b++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.06, 1.3, baseD * 1.06), mullionMat);
+        rib.position.y = (totalH / (bandCount + 1)) * b;
+        g.add(rib);
+      }
+      g.add(core);
+    } else if (arch === 3) {
+      // Tapered / chamfered office block with spire
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(baseW * 0.42, baseW * 0.58, totalH * 0.86, 6), mat);
+      body.position.y = totalH * 0.43;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.4, totalH * 0.22, 6), mullionMat);
+      spire.position.y = totalH * 0.96;
+      g.add(body, spire);
+    } else {
+      // L-shaped mid-rise terrace with rooftop mechanical penthouse
+      const legA = new THREE.Mesh(new THREE.BoxGeometry(baseW * 1.15, totalH * 0.52, baseD * 0.52), stoneMat);
+      legA.position.set(0, totalH * 0.26, -baseD * 0.25);
+      const legB = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.52, totalH * 0.78, baseD * 1.1), mat);
+      legB.position.set(-baseW * 0.3, totalH * 0.39, 0);
+      const pent = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.35, 4.5, baseD * 0.35), crownGlowMat);
+      pent.position.set(-baseW * 0.3, totalH * 0.78 + 2.25, 0);
+      g.add(legA, legB, pent);
     }
 
+    return g;
+  };
+
+  // Denser downtown-core infill (tighter radius so the city feels full, not empty grass)
+  let addedBldgs = 0;
+  for (let i = 0; i < 1200 && addedBldgs < 240; i++) {
+    const angle = infillRng(i * 7 + 1) * Math.PI * 2;
+    const radius = 26 + Math.pow(infillRng(i * 7 + 2), 0.72) * 340;
+    const bx = Math.cos(angle) * radius;
+    const bz = Math.sin(angle) * radius * 0.62 - 20;
+    if (!isClearOfAllCorridors(bx, bz, 11)) continue;
+
+    const mat = facadeMats[addedBldgs % Math.max(1, facadeMats.length)];
+    const bGroup = makeArticulatedBuilding(i, mat);
     bGroup.position.set(bx, 0.44, bz);
+    bGroup.rotation.y = Math.floor(infillRng(i * 7 + 9) * 4) * (Math.PI * 0.5);
     group.add(bGroup);
     addedBldgs++;
   }
 
-  // Sidewalk pop-up shops (corridor-cleared)
-  const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
-  for (let i = 0; i < Math.min(groundCorridors.length, 220); i += 3) {
+  // Sidewalk apron / plaza pavers under downtown blocks so grass doesn't cut through
+  const plazaMat = new THREE.MeshStandardMaterial({ color: '#3f4752', roughness: 0.9 });
+  for (let i = 0; i < Math.min(groundCorridors.length, 320); i += 2) {
     const c = groundCorridors[i];
-    const side = i % 6 === 0 ? 1 : -1;
-    const offset = (c.halfW || 6) + 6.5;
+    const side = i % 4 === 0 ? 1 : -1;
     const dx = c.bx - c.ax, dz = c.bz - c.az;
     const len = Math.hypot(dx, dz) || 1;
-    const px = (c.ax + c.bx) * 0.5 + (-dz / len) * offset * side;
-    const pz = (c.az + c.bz) * 0.5 + (dx / len) * offset * side;
-    if (!isClearOfAllCorridors(px, pz, 4)) continue;
-    if (isNearIntersection(px, pz, 16)) continue;
+    const px = (c.ax + c.bx) * 0.5 + (-dz / len) * ((c.halfW || 6) + 5.2) * side;
+    const pz = (c.az + c.bz) * 0.5 + (dx / len) * ((c.halfW || 6) + 5.2) * side;
+    if (isNearIntersection(px, pz, 13)) continue;
 
-    const stall = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 2.5, 3.2),
-      new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.78 })
-    );
-    stall.position.set(px, 1.85, pz);
-    stall.rotation.y = Math.atan2(dx, dz);
-    group.add(stall);
+    if (i % 3 === 0) {
+      const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
+      const stall = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 2.5, 3.2),
+        new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.78 })
+      );
+      stall.position.set(px, 1.85, pz);
+      stall.rotation.y = Math.atan2(dx, dz);
+      group.add(stall);
+    } else {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.16, Math.min(24, len * 0.7)), plazaMat);
+      pad.position.set(px, 0.56, pz);
+      pad.rotation.y = Math.atan2(dx, dz);
+      group.add(pad);
+    }
   }
 
   // Construction zones (corridor-cleared)
   const coneMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
   const craneMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.55, metalness: 0.35 });
   const zonesList = params.constructionZones ?? [];
-  for (let i = 0; i < Math.max(6, zonesList.length); i++) {
-    const c = groundCorridors[(i * 23) % Math.max(1, groundCorridors.length)];
-    const zSrc = zonesList[i] ?? (c ? { x: (c.ax + c.bx) * 0.5 + 18, z: (c.az + c.bz) * 0.5 + 18 } : null);
-    if (!zSrc || !isClearOfAllCorridors(zSrc.x, zSrc.z, 10)) continue;
+  for (let i = 0; i < Math.max(8, zonesList.length); i++) {
+    const c = groundCorridors[(i * 19) % Math.max(1, groundCorridors.length)];
+    const zSrc = zonesList[i] ?? (c ? { x: (c.ax + c.bx) * 0.5 + 14, z: (c.az + c.bz) * 0.5 + 14 } : null);
+    if (!zSrc || !isClearOfAllCorridors(zSrc.x, zSrc.z, 8)) continue;
     const workGroup = new THREE.Group();
     for (let k = -2; k <= 2; k++) {
       const barrier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 0.7), coneMat);
       barrier.position.set(k * 3.1, 1.1, 0);
       workGroup.add(barrier);
     }
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(2.0, 32, 2.0), craneMat);
-    mast.position.set(0, 16.5, -5);
-    const jib = new THREE.Mesh(new THREE.BoxGeometry(26, 1.6, 1.6), craneMat);
-    jib.position.set(7, 32.5, -5);
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(2.0, 34, 2.0), craneMat);
+    mast.position.set(0, 17.5, -5);
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(28, 1.6, 1.6), craneMat);
+    jib.position.set(8, 34.5, -5);
     workGroup.add(mast, jib);
     workGroup.position.set(zSrc.x, 0.55, zSrc.z);
     group.add(workGroup);
   }
 
-  // Instanced sidewalk pedestrians (corridor-cleared)
-  const pedCount = 2800;
+  // Instanced sidewalk pedestrians (3,200 agents)
+  const pedCount = 3200;
   const pedGeo = new THREE.CapsuleGeometry(0.28, 1.05, 3, 6);
   const pedMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.8 });
   const pedCrowd = new THREE.InstancedMesh(pedGeo, pedMat, pedCount);
@@ -936,15 +981,13 @@ const prevCrowdUpdate = crowdRig.update;
     const c = groundCorridors[i % Math.max(1, groundCorridors.length)];
     const t = infillRng(i * 11 + 1);
     const side = infillRng(i * 11 + 2) > 0.5 ? 1 : -1;
-    const spread = (c ? (c.halfW || 6) + 3.6 : 14) * side;
+    const spread = (c ? (c.halfW || 6) + 3.4 : 14) * side;
     const dx = c ? c.bx - c.ax : 40;
     const dz = c ? c.bz - c.az : 0;
     const len = Math.hypot(dx, dz) || 1;
-    const x = (c ? c.ax : -200) + dx * t + (-dz / len) * spread;
-    const z = (c ? c.az : 0) + dz * t + (dx / len) * spread;
     return {
-      x,
-      z,
+      x: (c ? c.ax : -200) + dx * t + (-dz / len) * spread,
+      z: (c ? c.az : 0) + dz * t + (dx / len) * spread,
       dirX: (dx / len) * (side > 0 ? 1 : -1),
       dirZ: (dz / len) * (side > 0 ? 1 : -1),
       speed: 1.1 + infillRng(i * 11 + 3) * 1.0,
