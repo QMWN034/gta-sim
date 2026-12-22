@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getIntersectionSignalState } from '@/sim/mapLoader';
 import type { BakedBuilding, BakedRoad, RoadCorridor } from '@/sim/mapLoader';
 import {
   distToSegmentSq,
@@ -467,33 +468,90 @@ export function buildCityMeshes(params: {
   const padMat = new THREE.MeshStandardMaterial({ color: '#202630', roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -3 });
   const stripeMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
 
+  const signalMeshes: Array<{
+    idx: number;
+    x: number;
+    z: number;
+    mainMat: THREE.MeshBasicMaterial;
+    arrowMat: THREE.MeshBasicMaterial;
+    isStopSign: boolean;
+  }> = [];
+
+  const stopTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, 112, 112);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 34px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('STOP', 64, 66);
+    }
+    return new THREE.CanvasTexture(c);
+  })();
+
   params.intersections.forEach((node, idx) => {
-    const padSize = 18;
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(padSize, padSize).rotateX(-Math.PI / 2), padMat);
-    pad.position.set(node.x, 0.62, node.z);
-    group.add(pad);
+    const state = getIntersectionSignalState(idx, 0);
 
-    for (let s = -4; s <= 4; s += 2) {
-      const barN = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.8).rotateX(-Math.PI / 2), stripeMat);
-      barN.position.set(node.x + s * 1.6, 0.61, node.z - 8.2);
-      const barE = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.3).rotateX(-Math.PI / 2), stripeMat);
-      barE.position.set(node.x + 8.2, 0.61, node.z + s * 1.6);
-      group.add(barN, barE);
+    // Solid black square cap directly on top of the intersection
+    const capSize = state.isStopSign ? 22 : 28;
+    const capGeo = new THREE.PlaneGeometry(capSize, capSize).rotateX(-Math.PI / 2);
+    const capMat = new THREE.MeshStandardMaterial({
+      color: '#0b0f14',
+      roughness: 0.92,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    });
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.position.set(node.x, (node.y || 0.6) + 0.06, node.z);
+    group.add(cap);
+
+    if (state.isStopSign) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.4, 6), poleMat);
+      post.position.set(node.x + 9.5, 2.3, node.z + 9.5);
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 1.1, 0.12),
+        new THREE.MeshBasicMaterial({ map: stopTex })
+      );
+      sign.position.set(node.x + 9.5, 4.1, node.z + 9.5);
+      group.add(post, sign);
+      signalMeshes.push({
+        idx,
+        x: node.x,
+        z: node.z,
+        mainMat: new THREE.MeshBasicMaterial({ color: '#ef4444' }),
+        arrowMat: new THREE.MeshBasicMaterial({ color: '#ef4444' }),
+        isStopSign: true,
+      });
+      return;
     }
 
-    const nsGreen = idx % 2 === 0;
-    for (const [ox, oz, isNs] of [[-10.2, -10.2, true], [10.2, 10.2, true], [10.2, -10.2, false], [-10.2, 10.2, false]] as const) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 6.2, 6), poleMat);
-      pole.position.set(node.x + ox, 3.6, node.z + oz);
-      const lit = (isNs ? nsGreen : !nsGreen) ? greenBulb : redBulb;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 0.42), lit);
-      head.position.set(node.x + ox, 5.4, node.z + oz);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampGlow);
-      bulb.position.set(node.x + ox * 0.88, 6.7, node.z + oz * 0.88);
-      group.add(pole, head, bulb);
-    }
+    // Signal mast + main R/Y/G housing + left-turn arrow housing
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 6.6, 6), poleMat);
+    mast.position.set(node.x + 11.5, 3.9, node.z + 11.5);
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.5, 0.6), poleMat);
+    housing.position.set(node.x + 11.5, 6.4, node.z + 11.5);
+
+    const mainMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), mainMat);
+    lamp.position.set(node.x + 11.5, 6.4, node.z + 11.15);
+
+    const arrowHousing = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, 0.55), poleMat);
+    arrowHousing.position.set(node.x + 10.4, 6.4, node.z + 11.5);
+    const arrowLamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.2), arrowMat);
+    arrowLamp.position.set(node.x + 10.4, 6.4, node.z + 11.2);
+
+    group.add(mast, housing, lamp, arrowHousing, arrowLamp);
+    signalMeshes.push({ idx, x: node.x, z: node.z, mainMat, arrowMat, isStopSign: false });
   });
-
   // Streetlights along avenues (outside intersections)
   for (let i = 0; i < groundCorridors.length; i += 3) {
     const c = groundCorridors[i];
@@ -728,6 +786,20 @@ export function buildCityMeshes(params: {
       }
       pedInst.instanceMatrix.needsUpdate = true;
     },
+  };
+const prevCrowdUpdate = crowdRig.update;
+  crowdRig.update = (elapsed: number, dt: number) => {
+    prevCrowdUpdate(elapsed, dt);
+    for (const s of signalMeshes) {
+      if (s.isStopSign) continue;
+      const st = getIntersectionSignalState(s.idx, elapsed);
+      s.mainMat.color.set(
+        st.main === 'green' ? '#22c55e' : st.main === 'yellow' ? '#eab308' : '#ef4444'
+      );
+      s.arrowMat.color.set(
+        st.leftArrow === 'green' ? '#4ade80' : st.leftArrow === 'yellow' ? '#facc15' : '#ef4444'
+      );
+    }
   };
 
   return { group, facadeMats, crowdRig };

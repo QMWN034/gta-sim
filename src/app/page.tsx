@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { clampToCorridors, resolveBarrierSlide, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
+import { clampToCorridors, getIntersectionSignalState, loadBakedMap, type BakedBuilding, type RoadCorridor } from '@/sim/mapLoader';
 import type { ConstructionZone, PotholeSpot, RampRibbon } from '@/sim/roadNetwork';
 import { sanitizeRoadNetwork } from '@/sim/roadNetwork';
 import { buildCityMeshes } from '@/scene/cityBuilder';
@@ -79,6 +79,7 @@ function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: R
 export default function Home() {
   
   const intersectionsRef = useRef<Array<{ x: number; z: number; y: number }>>([]);
+  const lastRedPenaltyRef = useRef<number>(0);
 const mountRef = useRef<HTMLDivElement | null>(null);
   const [vehicleId, setVehicleId] = useState<VehicleId>('coupe');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('sunset');
@@ -585,11 +586,20 @@ const mountRef = useRef<HTMLDivElement | null>(null);
 
         if (corridors.length > 0) {
           const snapped = clampToCorridors(nextX, nextZ, carY, corridors);
+          if (Math.abs(speed) > 10 && intersectionsRef.current.length > 0) {
+            const nowSec = performance.now() * 0.001;
+            intersectionsRef.current.forEach((n, i) => {
+              if (Math.hypot(nextX - n.x, nextZ - n.z) < 9.5 && nowSec - lastRedPenaltyRef.current > 4.0) {
+                const st = getIntersectionSignalState(i, nowSec);
+                if (!st.isStopSign && st.main === 'red') {
+                  lastRedPenaltyRef.current = nowSec;
+                  setDemerits((d) => d + 2);
+                }
+              }
+            });
+          }
           if (snapped) {
-            const slide = resolveBarrierSlide(nextX, nextZ, carY, 1.35, corridors, intersectionsRef.current);
-            nextX = slide.x;
-            nextZ = slide.z;
-            const targetY = snapped.seg.isRamp || snapped.seg.isElevated ? snapped.y + 0.04 : Math.min(snapped.y + 0.02, carY > 4.5 && snapped.y < 2 ? snapped.y + 0.02 : snapped.y + 0.02);
+const targetY = snapped.seg.isRamp || snapped.seg.isElevated ? snapped.y + 0.04 : Math.min(snapped.y + 0.02, carY > 4.5 && snapped.y < 2 ? snapped.y + 0.02 : snapped.y + 0.02);
             carY += (targetY - carY) * Math.min(1, dt * 18);
 
             const segDx = snapped.seg.bx - snapped.seg.ax;

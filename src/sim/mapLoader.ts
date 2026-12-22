@@ -142,3 +142,21 @@ export function resolveBarrierSlide(
     hit: true,
   };
 }
+
+export type SignalColor = 'green' | 'yellow' | 'red';
+
+export function getIntersectionSignalState(nodeIdx: number, elapsedSec: number): {
+  main: SignalColor;
+  leftArrow: SignalColor;
+  isStopSign: boolean;
+} {
+  // Lesser-used/secondary intersections get stop signs instead of full signals
+  const isStopSign = nodeIdx % 3 === 2;
+  const cycle = 24;
+  const t = ((elapsedSec + nodeIdx * 3.7) % cycle + cycle) % cycle;
+
+  if (t < 9) return { main: 'green', leftArrow: 'green', isStopSign };
+  if (t < 11.5) return { main: 'yellow', leftArrow: 'yellow', isStopSign };
+  if (t < 15) return { main: 'red', leftArrow: 'green', isStopSign };
+  return { main: 'red', leftArrow: 'red', isStopSign };
+}
