@@ -809,74 +809,125 @@ const prevCrowdUpdate = crowdRig.update;
     return x - Math.floor(x);
   };
 
-  // Extra mid-rise & tower infill across empty grass sectors (keeps road/ramp clearance)
-  const infillMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.72, metalness: 0.2 });
-  const podiumMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.82, metalness: 0.12 });
+  const isClearOfAllCorridors = (bx: number, bz: number, pad: number) => {
+    for (const c of params.corridors) {
+      const d2 = distToSegmentSq(bx, bz, c.ax, c.az, c.bx, c.bz);
+      const clear = (c.halfW || 7) + pad;
+      if (d2 < clear * clear) return false;
+    }
+    for (const rb of params.rampRibbons ?? []) {
+      const clear = (rb.halfW || 6) + pad + 6;
+      for (let i = 0; i < rb.points.length - 1; i++) {
+        const a = rb.points[i], b = rb.points[i + 1];
+        if (distToSegmentSq(bx, bz, a[0], a[2], b[0], b[2]) < clear * clear) return false;
+      }
+    }
+    return true;
+  };
+
+  // Varied textured Toronto blocks (reuses existing facadeMats + podium/crown accents, never plain black)
+  const crownMat = new THREE.MeshStandardMaterial({
+    color: '#cbd5e1',
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.22,
+    roughness: 0.35,
+    metalness: 0.65,
+  });
+  const podiumTrimMat = new THREE.MeshStandardMaterial({
+    color: '#64748b',
+    roughness: 0.72,
+    metalness: 0.25,
+  });
+
   let addedBldgs = 0;
-  for (let i = 0; i < 420 && addedBldgs < 110; i++) {
-    const bx = (infillRng(i * 3 + 1) - 0.5) * 760;
-    const bz = (infillRng(i * 3 + 2) - 0.5) * 420 - 30;
-    if (overlapsRoadOrRamp(bx, bz, 14)) continue;
-    const w = 14 + infillRng(i * 7 + 3) * 24;
-    const d = 14 + infillRng(i * 7 + 4) * 24;
-    const h = 16 + infillRng(i * 7 + 5) * 88;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), i % 3 === 0 ? podiumMat : infillMat);
-    mesh.position.set(bx, 0.44 + h * 0.5, bz);
-    group.add(mesh);
+  for (let i = 0; i < 650 && addedBldgs < 130; i++) {
+    const bx = (infillRng(i * 5 + 1) - 0.5) * 720;
+    const bz = (infillRng(i * 5 + 2) - 0.5) * 360 - 45;
+    if (!isClearOfAllCorridors(bx, bz, 22)) continue;
+
+    const style = i % 4; // 0: glass tower, 1: podium + tower, 2: stepped mid-rise, 3: twin-fin block
+    const w = 16 + infillRng(i * 5 + 3) * 20;
+    const d = 16 + infillRng(i * 5 + 4) * 20;
+    const h = 24 + infillRng(i * 5 + 5) * 96;
+    const mat = facadeMats[addedBldgs % Math.max(1, facadeMats.length)];
+    const bGroup = new THREE.Group();
+
+    if (style === 1) {
+      const podH = Math.min(18, h * 0.3);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(w * 1.25, podH, d * 1.25), [podiumTrimMat, mat, mat, mat, mat, mat]);
+      pod.position.set(0, podH * 0.5, 0);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, h - podH, d * 0.82), [crownMat, mat, mat, mat, mat, mat]);
+      tower.position.set(0, podH + (h - podH) * 0.5, 0);
+      bGroup.add(pod, tower);
+    } else if (style === 2) {
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(w * 1.1, h * 0.55, d * 1.1), [podiumTrimMat, mat, mat, mat, mat, mat]);
+      lower.position.set(0, h * 0.275, 0);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.65, h * 0.45, d * 0.65), [crownMat, mat, mat, mat, mat, mat]);
+      upper.position.set(w * 0.1, h * 0.55 + h * 0.225, 0);
+      bGroup.add(lower, upper);
+    } else {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [crownMat, mat, mat, mat, mat, mat]);
+      body.position.set(0, h * 0.5, 0);
+      bGroup.add(body);
+      if (style === 3 && h > 65) {
+        const spire = new THREE.Mesh(new THREE.BoxGeometry(w * 0.18, 14, d * 0.18), crownMat);
+        spire.position.set(0, h + 7, 0);
+        bGroup.add(spire);
+      }
+    }
+
+    bGroup.position.set(bx, 0.44, bz);
+    group.add(bGroup);
     addedBldgs++;
   }
 
-  // Pop-up shops (striped canopies + stalls) along ground corridors
+  // Sidewalk pop-up shops (corridor-cleared)
   const canopyColors = ['#dc2626', '#2563eb', '#d97706', '#059669', '#7c3aed'];
-  for (let i = 0; i < groundCorridors.length; i += 2) {
-    if (i > 260) break;
+  for (let i = 0; i < Math.min(groundCorridors.length, 220); i += 3) {
     const c = groundCorridors[i];
-    const side = i % 4 === 0 ? 1 : -1;
-    const offset = (c.halfW || 6) + 5.2;
+    const side = i % 6 === 0 ? 1 : -1;
+    const offset = (c.halfW || 6) + 6.5;
     const dx = c.bx - c.ax, dz = c.bz - c.az;
     const len = Math.hypot(dx, dz) || 1;
-    const nx = (-dz / len) * offset * side;
-    const nz = (dx / len) * offset * side;
-    const px = (c.ax + c.bx) * 0.5 + nx;
-    const pz = (c.az + c.bz) * 0.5 + nz;
-    if (isNearIntersection(px, pz, 15)) continue;
+    const px = (c.ax + c.bx) * 0.5 + (-dz / len) * offset * side;
+    const pz = (c.az + c.bz) * 0.5 + (dx / len) * offset * side;
+    if (!isClearOfAllCorridors(px, pz, 4)) continue;
+    if (isNearIntersection(px, pz, 16)) continue;
 
     const stall = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 2.4, 3.0),
-      new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.85 })
+      new THREE.BoxGeometry(4.4, 2.5, 3.2),
+      new THREE.MeshStandardMaterial({ color: canopyColors[i % canopyColors.length], roughness: 0.78 })
     );
-    stall.position.set(px, 1.8, pz);
+    stall.position.set(px, 1.85, pz);
     stall.rotation.y = Math.atan2(dx, dz);
     group.add(stall);
   }
 
-  // Construction zones (orange barriers, cones, crane mast) on select ground blocks
+  // Construction zones (corridor-cleared)
   const coneMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
-  const craneMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.6, metalness: 0.35 });
+  const craneMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.55, metalness: 0.35 });
   const zonesList = params.constructionZones ?? [];
-  for (let i = 0; i < Math.max(8, zonesList.length); i++) {
-    const zSrc = zonesList[i] ?? (() => {
-      const c = groundCorridors[(i * 19) % Math.max(1, groundCorridors.length)];
-      return c ? { x: (c.ax + c.bx) * 0.5 + 14, z: (c.az + c.bz) * 0.5 + 14, length: 18 } : null;
-    })();
-    if (!zSrc) continue;
+  for (let i = 0; i < Math.max(6, zonesList.length); i++) {
+    const c = groundCorridors[(i * 23) % Math.max(1, groundCorridors.length)];
+    const zSrc = zonesList[i] ?? (c ? { x: (c.ax + c.bx) * 0.5 + 18, z: (c.az + c.bz) * 0.5 + 18 } : null);
+    if (!zSrc || !isClearOfAllCorridors(zSrc.x, zSrc.z, 10)) continue;
     const workGroup = new THREE.Group();
     for (let k = -2; k <= 2; k++) {
       const barrier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 0.7), coneMat);
       barrier.position.set(k * 3.1, 1.1, 0);
       workGroup.add(barrier);
     }
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(2.2, 34, 2.2), craneMat);
-    mast.position.set(0, 17.5, -6);
-    const jib = new THREE.Mesh(new THREE.BoxGeometry(28, 1.8, 1.8), craneMat);
-    jib.position.set(8, 34.5, -6);
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(2.0, 32, 2.0), craneMat);
+    mast.position.set(0, 16.5, -5);
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(26, 1.6, 1.6), craneMat);
+    jib.position.set(7, 32.5, -5);
     workGroup.add(mast, jib);
     workGroup.position.set(zSrc.x, 0.55, zSrc.z);
     group.add(workGroup);
   }
 
-  // Thousands of instanced pedestrians (right-hand/Canada sidewalk flow)
-  const pedCount = 3200;
+  // Instanced sidewalk pedestrians (corridor-cleared)
+  const pedCount = 2800;
   const pedGeo = new THREE.CapsuleGeometry(0.28, 1.05, 3, 6);
   const pedMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.8 });
   const pedCrowd = new THREE.InstancedMesh(pedGeo, pedMat, pedCount);
@@ -885,24 +936,23 @@ const prevCrowdUpdate = crowdRig.update;
     const c = groundCorridors[i % Math.max(1, groundCorridors.length)];
     const t = infillRng(i * 11 + 1);
     const side = infillRng(i * 11 + 2) > 0.5 ? 1 : -1;
-    const spread = (c ? (c.halfW || 6) + 3.2 : 12) * side;
-    const ax = c ? c.ax : (infillRng(i) - 0.5) * 600;
-    const az = c ? c.az : (infillRng(i + 9) - 0.5) * 320;
-    const bx = c ? c.bx : ax + 40;
-    const bz = c ? c.bz : az;
-    const dx = bx - ax, dz = bz - az;
+    const spread = (c ? (c.halfW || 6) + 3.6 : 14) * side;
+    const dx = c ? c.bx - c.ax : 40;
+    const dz = c ? c.bz - c.az : 0;
     const len = Math.hypot(dx, dz) || 1;
+    const x = (c ? c.ax : -200) + dx * t + (-dz / len) * spread;
+    const z = (c ? c.az : 0) + dz * t + (dx / len) * spread;
     return {
-      x: ax + dx * t + (-dz / len) * spread,
-      z: az + dz * t + (dx / len) * spread,
+      x,
+      z,
       dirX: (dx / len) * (side > 0 ? 1 : -1),
       dirZ: (dz / len) * (side > 0 ? 1 : -1),
-      speed: 1.1 + infillRng(i * 11 + 3) * 1.1,
+      speed: 1.1 + infillRng(i * 11 + 3) * 1.0,
       phase: infillRng(i * 11 + 4) * Math.PI * 2,
     };
   });
   const infillDummy = new THREE.Object3D();
-  const col = new THREE.Color();
+  const infillColor = new THREE.Color();
   const infillPalette = ['#f8fafc', '#93c5fd', '#fca5a5', '#fde047', '#86efac', '#cbd5e1'];
   for (let i = 0; i < pedCount; i++) {
     const p0 = pedSeeds[i];
@@ -910,22 +960,22 @@ const prevCrowdUpdate = crowdRig.update;
     infillDummy.rotation.set(0, Math.atan2(p0.dirX, p0.dirZ), 0);
     infillDummy.updateMatrix();
     pedCrowd.setMatrixAt(i, infillDummy.matrix);
-    col.set(infillPalette[i % palette.length]);
-    pedCrowd.setColorAt(i, col);
+    infillColor.set(infillPalette[i % infillPalette.length]);
+    pedCrowd.setColorAt(i, infillColor);
   }
   pedCrowd.instanceMatrix.needsUpdate = true;
   if (pedCrowd.instanceColor) pedCrowd.instanceColor.needsUpdate = true;
   group.add(pedCrowd);
 
-  const prevUpdate = crowdRig.update;
+  const prevPedUpdate = crowdRig.update;
   crowdRig.update = (elapsed: number, dt: number) => {
-    prevUpdate(elapsed, dt);
+    prevPedUpdate(elapsed, dt);
     const stepDt = Math.min(dt, 0.08);
     for (let i = 0; i < pedCount; i++) {
       const s = pedSeeds[i];
       s.x += s.dirX * s.speed * stepDt;
       s.z += s.dirZ * s.speed * stepDt;
-      if (Math.abs(s.x) > 460 || Math.abs(s.z) > 260) {
+      if (Math.abs(s.x) > 420 || Math.abs(s.z) > 220) {
         s.dirX *= -1;
         s.dirZ *= -1;
       }
@@ -936,8 +986,7 @@ const prevCrowdUpdate = crowdRig.update;
     }
     pedCrowd.instanceMatrix.needsUpdate = true;
   };
-  
-  
+
   // __METRO_200K_STRIP_LAYER__
   // Far-horizon instanced traffic/TTC flow strips (gives 200k metro density without 200k draw calls)
   const stripCount = 1200;
