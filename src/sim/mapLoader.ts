@@ -93,8 +93,31 @@ export function clampToCorridors(
 
   if (!best) return null;
 
+  // No lane-assist or lateral snapping on ramps: players steer freely along ramps!
+  if (best.seg.isRamp) {
+    return { x, z, y: best.y, clamped: false, seg: best.seg, u: best.u };
+  }
+
   const maxHalfW = Math.max(2.6, best.seg.halfW + 0.8);
   if (best.dist > maxHalfW) {
+    // Allow free lateral passage across the Gardiner deck edge wherever a ramp merges/diverges
+    if (best.seg.isElevated) {
+      for (let i = 0; i < corridors.length; i++) {
+        const r = corridors[i];
+        if (!r.isRamp) continue;
+        const rvx = r.bx - r.ax;
+        const rvz = r.bz - r.az;
+        const rlenSq = rvx * rvx + rvz * rvz || 1e-6;
+        const ru = Math.max(0, Math.min(1, ((x - r.ax) * rvx + (z - r.az) * rvz) / rlenSq));
+        const rx = r.ax + rvx * ru;
+        const rz = r.az + rvz * ru;
+        const ry = r.yStart + (r.yEnd - r.yStart) * ru;
+        if (Math.abs(ry - refY) < 3.6 && Math.hypot(x - rx, z - rz) < r.halfW + 12) {
+          return { x, z, y: best.y, clamped: false, seg: best.seg, u: best.u };
+        }
+      }
+    }
+
     const ratio = maxHalfW / Math.max(best.dist, 1e-5);
     return {
       x: best.cx + (x - best.cx) * ratio,

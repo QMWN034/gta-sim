@@ -435,10 +435,15 @@ function buildTaperedRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat: TH
   underMat.side = THREE.DoubleSide;
   g.add(new THREE.Mesh(underGeo, underMat));
 
-  // Solid side fascia panels between deck edge and concrete underside so ramps look thick from street level
+  // Solid side fascia panels (skip deck-facing side inside merge/diverge gore so asphalt blends flush!)
+  const goreStart = ramp.goreStartIdx ?? -1;
+  const goreEnd = ramp.goreEndIdx ?? -1;
+  const isInGore = (i: number) => goreStart >= 0 && goreEnd >= 0 && i >= goreStart && i < goreEnd;
+
   for (const side of [-1, 1] as const) {
     const fPos: number[] = [];
     const fIdx: number[] = [];
+    let fCount = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay, az, ahw] = pts[i];
       const [bx, by, bz, bhw] = pts[i + 1];
@@ -447,9 +452,13 @@ function buildTaperedRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat: TH
       const len = Math.hypot(dx, dz) || 1;
       const nx = -dz / len;
       const nz = dx / len;
+      const facesDeck =
+        ramp.zSide !== undefined && (ramp.zSide > 0 ? nz * side < 0 : nz * side > 0);
+      if (ramp.kind !== 'loop' && isInGore(i) && facesDeck) continue;
+
       const aThick = ay > 2.2 ? 0.9 : 0.25;
       const bThick = by > 2.2 ? 0.9 : 0.25;
-      const base = i * 4;
+      const base = fCount * 4;
       fPos.push(
         ax + nx * side * ahw, ay - aThick, az + nz * side * ahw,
         ax + nx * side * ahw, ay + 0.015, az + nz * side * ahw,
@@ -457,6 +466,7 @@ function buildTaperedRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat: TH
         bx + nx * side * bhw, by + 0.015, bz + nz * side * bhw
       );
       fIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      fCount++;
     }
     if (fPos.length > 0) {
       const fGeo = new THREE.BufferGeometry();
@@ -467,26 +477,33 @@ function buildTaperedRampMesh(ramp: RampRibbon, mat: THREE.Material, wallMat: TH
     }
   }
 
-  // Low outer guardrail walls along mid-slope (open at merge gore and street apron!)
+  // Low outer guardrail walls along mid-slope & outer edge of gore (completely open at deck merge & street apron!)
   for (const side of [-1, 1] as const) {
     const wPos: number[] = [];
     const wIdx: number[] = [];
     let wCount = 0;
 
     for (let i = 0; i < pts.length - 1; i++) {
-      const tMid = (i + 0.5) / Math.max(1, pts.length - 1);
-      if (ramp.kind !== 'loop' && (tMid < 0.14 || tMid > 0.78)) continue;
-
       const [ax, ay, az, ahw] = pts[i];
       const [bx, by, bz, bhw] = pts[i + 1];
       const dx = bx - ax;
       const dz = bz - az;
       const len = Math.hypot(dx, dz) || 1;
-      const aOff = side * (ahw - 0.22);
-      const bOff = side * (bhw - 0.22);
       const nx = -dz / len;
       const nz = dx / len;
 
+      if (ramp.kind !== 'loop') {
+        // Leave wide street apron completely open so cars turn cleanly from city streets
+        if (ramp.kind === 'entrance' && i < 3) continue;
+        if (ramp.kind === 'exit' && i > pts.length - 5) continue;
+        // Leave deck-facing merge/diverge side completely open across the gore AND shoulder transition
+        const facesDeck =
+          ramp.zSide !== undefined && (ramp.zSide > 0 ? nz * side < 0 : nz * side > 0);
+        if (facesDeck && (isInGore(i) || isInGore(i + 1) || isInGore(i - 1))) continue;
+      }
+
+      const aOff = side * (ahw - 0.22);
+      const bOff = side * (bhw - 0.22);
       const base = wCount * 4;
       wPos.push(
         ax + nx * aOff, ay, az + nz * aOff,

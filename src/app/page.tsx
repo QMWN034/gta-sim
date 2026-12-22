@@ -1082,7 +1082,7 @@ export default function Home() {
             const targetPitch = -Math.atan(segSlope * align);
             carPitch = THREE.MathUtils.damp(carPitch, targetPitch, 10, dt);
 
-            if (snapped.clamped) {
+            if (snapped.clamped && !snapped.seg.isRamp) {
               nextX = snapped.x;
               nextZ = snapped.z;
               if (Math.abs(speed) > 10) void playTorontoSfx('crash');

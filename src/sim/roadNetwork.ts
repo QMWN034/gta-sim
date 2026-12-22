@@ -42,6 +42,10 @@ export interface RampRibbon {
   points: Array<[number, number, number, number]>; // [x, y, z, halfW]
   halfW: number;
   kind: 'exit' | 'entrance' | 'loop';
+  goreStartIdx?: number;
+  goreEndIdx?: number;
+  /** +1 = ramp is South of Gardiner (+Z), -1 = ramp is North of Gardiner (-Z) */
+  zSide?: 1 | -1;
 }
 export interface PierSpot {
   x: number;
@@ -453,111 +457,177 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     return best.d < 70 ? { x: best.x, z: best.z, tx: best.tx, tz: best.tz } : { x, z, tx: 1, tz: 0 };
   };
 
-  // ── Smooth Tapered Freeway Merge Ramps (NO abrupt 2-lane dead ends!) ──
-  // Each ramp connects a ground street tangent smoothly along a 165m cubic Hermite climb
-  // into a tapered acceleration/deceleration lane flush with the live Gardiner deck.
+  // Sample the live Gardiner deck Z at any X so merge/diverge gores stay 100% flush with the curved deck
+  const sampleDeckZ = (deck: [number, number][], x: number): number => {
+    const f = ((x - xMin) / (xMax - xMin)) * deckSteps;
+    const i0 = Math.max(0, Math.min(deckSteps - 1, Math.floor(f)));
+    const u = Math.max(0, Math.min(1, f - i0));
+    return deck[i0][1] + (deck[i0 + 1][1] - deck[i0][1]) * u;
+  };
+
+  // ── Real-Street-Connected Gardiner Merge/Diverge Ramps ──
+  // Every ground anchor sits <0.6m from a real downtown avenue/street centerline,
+  // and every elevated gore follows the exact live Gardiner deck curve with zero gap.
   const rampSpecs: Array<{
     deck: [number, number][];
-    deckIdx: number;
     dir: 1 | -1; // +1 = Eastbound (+X), -1 = Westbound (-X)
     zSide: 1 | -1; // +1 = South of EB deck, -1 = North of WB deck
     kind: 'exit' | 'entrance';
+    streetTarget: [number, number];
+    shoulderX: number; // X where slope reaches deckY and parallel gore begins/ends
+    goreLen: number;
     streetLabel: string;
   }> = [
-    // Eastbound Entrances & Exits (South side of EB deck)
-    { deck: ebPts, deckIdx: 19, dir: 1, zSide: 1, kind: 'entrance', streetLabel: 'SPADINA AVE' },
-    { deck: ebPts, deckIdx: 42, dir: 1, zSide: 1, kind: 'exit', streetLabel: 'YORK / BAY ST' },
-    { deck: ebPts, deckIdx: 58, dir: 1, zSide: 1, kind: 'entrance', streetLabel: 'JARVIS ST' },
-    // Westbound Exits & Entrances (North side of WB deck)
-    { deck: wbPts, deckIdx: 62, dir: -1, zSide: -1, kind: 'entrance', streetLabel: 'JARVIS ST' },
-    { deck: wbPts, deckIdx: 38, dir: -1, zSide: -1, kind: 'exit', streetLabel: 'YORK / BAY ST' },
-    { deck: wbPts, deckIdx: 22, dir: -1, zSide: -1, kind: 'entrance', streetLabel: 'SPADINA AVE' },
+    // Eastbound (South side, heading +X)
+    {
+      deck: ebPts,
+      dir: 1,
+      zSide: 1,
+      kind: 'entrance',
+      streetTarget: [-463, 233], // Spadina Ave
+      shoulderX: -275,
+      goreLen: 100,
+      streetLabel: 'SPADINA AVE',
+    },
+    {
+      deck: ebPts,
+      dir: 1,
+      zSide: 1,
+      kind: 'exit',
+      streetTarget: [305, 220], // Lower Simcoe St / Lake Shore Blvd W
+      shoulderX: 145,
+      goreLen: 100,
+      streetLabel: 'SIMCOE / LAKE SHORE',
+    },
+    {
+      deck: ebPts,
+      dir: 1,
+      zSide: 1,
+      kind: 'entrance',
+      streetTarget: [444, 198], // Harbour St
+      shoulderX: 605,
+      goreLen: 100,
+      streetLabel: 'HARBOUR ST',
+    },
+    // Westbound (North side, heading -X)
+    {
+      deck: wbPts,
+      dir: -1,
+      zSide: -1,
+      kind: 'entrance',
+      streetTarget: [674, 103], // Harbour St
+      shoulderX: 505,
+      goreLen: 100,
+      streetLabel: 'HARBOUR ST',
+    },
+    {
+      deck: wbPts,
+      dir: -1,
+      zSide: -1,
+      kind: 'exit',
+      streetTarget: [47, 92], // Bremner Blvd
+      shoulderX: 215,
+      goreLen: 100,
+      streetLabel: 'BREMNER BLVD',
+    },
+    {
+      deck: wbPts,
+      dir: -1,
+      zSide: -1,
+      kind: 'entrance',
+      streetTarget: [-320, 81], // Blue Jays Way / Spadina Ave
+      shoulderX: -485,
+      goreLen: 100,
+      streetLabel: 'BLUE JAYS WAY',
+    },
   ];
 
   for (const spec of rampSpecs) {
-    const mergePt = spec.deck[spec.deckIdx];
-    const nextPt = spec.deck[Math.max(0, Math.min(deckSteps, spec.deckIdx + spec.dir))];
-    if (!mergePt || !nextPt) continue;
-
-    // Direction tangent along deck in travel direction
-    const tdx = nextPt[0] - mergePt[0];
-    const tdz = nextPt[1] - mergePt[1];
-    const tlen = Math.hypot(tdx, tdz) || 1;
-    const fx = tdx / tlen;
-    const fz = tdz / tlen;
-
+    const snappedStreet = snapToGroundCorridor(spec.streetTarget[0], spec.streetTarget[1]);
     const expLabel = spec.dir > 0 ? 'GARDINER EXPY E' : 'GARDINER EXPY W';
-    const deckEdgeOffset = 6.1; // flush with deck edge (halfW = 6.3)
-    const rampMaxHalfW = 4.0;
-    const goreLength = 88; // tapered parallel merge lane (smoothly narrows 4.0m -> 0.5m)
-    const slopeLength = 152; // comfortable ~3.6° vertical climb
-
-    const pts4D: Array<[number, number, number, number]> = [];
+    const rampHalfW = 4.2;
+    const deckHalfW = 6.3;
+    const goreSteps = 16;
+    const slopeSteps = 22;
     const rampName = spec.kind === 'entrance' ? `${expLabel} ON-RAMP` : `EXIT · ${spec.streetLabel}`;
 
-    // Build points strictly in direction of travel along ramp:
-    // entrance: street -> slope -> tapered gore merge onto deck
-    // exit:     tapered gore diverge off deck -> slope -> street
-    const streetTargetRawX =
-      spec.kind === 'entrance'
-        ? mergePt[0] - fx * (goreLength + slopeLength)
-        : mergePt[0] + fx * (goreLength + slopeLength);
-    const streetTargetRawZ = mergePt[1] + spec.zSide * 58;
-    const snappedStreet = snapToGroundCorridor(streetTargetRawX, streetTargetRawZ);
+    const shoulderDeckZ = sampleDeckZ(spec.deck, spec.shoulderX);
+    // At shoulder: ramp sits right beside the outer deck lane, slightly overlapping deck edge for zero seam
+    const shoulderZ = shoulderDeckZ + spec.zSide * (deckHalfW + rampHalfW * 0.45);
 
-    // 1. Sloped curved section (smooth S-curve from ground street to deck shoulder)
-    const slopeSteps = 22;
-    const shoulderX =
-      spec.kind === 'entrance' ? mergePt[0] - fx * goreLength : mergePt[0] + fx * goreLength;
-    const shoulderZ = mergePt[1] + spec.zSide * (deckEdgeOffset + rampMaxHalfW * 0.72);
+    const pts4D: Array<[number, number, number, number]> = [];
+    let goreStartIdx = 0;
+    let goreEndIdx = 0;
 
+    // Helper: smooth Hermite ramp slope between ground street and elevated deck shoulder
     const buildSlope = (fromX: number, fromY: number, fromZ: number, toX: number, toY: number, toZ: number) => {
       for (let s = 0; s <= slopeSteps; s++) {
         const u = s / slopeSteps;
         const sm = u * u * (3 - 2 * u);
-        // Hermite XZ curve staying almost parallel to the Gardiner at the top
         const cx = fromX + (toX - fromX) * u;
         const cz = fromZ + (toZ - fromZ) * sm;
         const cy = fromY + (toY - fromY) * sm;
-        // Gently narrow width only slightly on the slope
-        const hw = rampMaxHalfW;
+        // Flare slightly at street apron so turning onto/off the ramp feels spacious
+        const isStreetEnd = spec.kind === 'entrance' ? u < 0.2 : u > 0.8;
+        const streetProximity = spec.kind === 'entrance' ? 1 - u / 0.2 : (u - 0.8) / 0.2;
+        const hw = rampHalfW + (isStreetEnd ? Math.max(0, streetProximity) * 1.4 : 0);
         pts4D.push([cx, cy, cz, hw]);
       }
     };
 
-    const goreSteps = 14;
     if (spec.kind === 'entrance') {
-      buildSlope(snappedStreet.x, 0.6, snappedStreet.z, shoulderX, deckY, shoulderZ);
+      buildSlope(snappedStreet.x, 0.6, snappedStreet.z, spec.shoulderX, deckY, shoulderZ);
+      goreStartIdx = pts4D.length - 1;
       for (let s = 1; s <= goreSteps; s++) {
-        const u = s / goreSteps; // 0 = full ramp width beside deck, 1 = seamlessly tapered flush into main lane
-        const gx = shoulderX + fx * (goreLength * u);
-        const gz =
-          shoulderZ +
-          (mergePt[1] + spec.zSide * (deckEdgeOffset - 0.6) - shoulderZ) * (u * u * (3 - 2 * u));
-        // Taper width down smoothly from 4.0 -> 1.8 flush on the deck edge (no dead end!)
-        const hw = rampMaxHalfW * (1 - u * 0.55);
+        const u = s / goreSteps; // 0 = shoulder beside deck -> 1 = centered seamlessly on outer lane
+        const sm = u * u * (3 - 2 * u);
+        const gx = spec.shoulderX + spec.dir * (spec.goreLen * u);
+        const liveDeckZ = sampleDeckZ(spec.deck, gx);
+        const hw = rampHalfW * (1 - u * 0.25); // stay generous (4.2m -> 3.15m) flush with outer lane
+        const targetOffset = deckHalfW - hw; // outer edge of gore sits 0.00m flush with deck outer edge
+        const startOffset = deckHalfW + rampHalfW * 0.45;
+        const gz = liveDeckZ + spec.zSide * (startOffset + (targetOffset - startOffset) * sm);
         pts4D.push([gx, deckY, gz, hw]);
-        auxOpenings.push({ x: gx, z: gz, r: 46 });
+        auxOpenings.push({ x: gx, z: liveDeckZ, r: 44 });
       }
+      goreEndIdx = pts4D.length - 1;
+      // Extra wall opening covering the shoulder entry point
+      auxOpenings.push({ x: spec.shoulderX, z: shoulderDeckZ, r: 48 });
     } else {
+      const startX = spec.shoulderX - spec.dir * spec.goreLen;
+      goreStartIdx = 0;
       for (let s = 0; s <= goreSteps; s++) {
-        const u = s / goreSteps; // 0 = flush inside deck edge, 1 = full ramp width clear of deck
-        const gx = mergePt[0] + fx * (goreLength * u);
-        const gz =
-          mergePt[1] +
-          spec.zSide * (deckEdgeOffset - 0.6) +
-          (shoulderZ - (mergePt[1] + spec.zSide * (deckEdgeOffset - 0.6))) * (u * u * (3 - 2 * u));
-        const hw = rampMaxHalfW * (0.45 + u * 0.55);
+        const u = s / goreSteps; // 0 = centered flush inside outer lane -> 1 = clear at deck shoulder
+        const sm = u * u * (3 - 2 * u);
+        const gx = startX + spec.dir * (spec.goreLen * u);
+        const liveDeckZ = sampleDeckZ(spec.deck, gx);
+        const hw = rampHalfW * (0.75 + u * 0.25); // 3.15m -> 4.2m
+        const startOffset = deckHalfW - hw; // outer edge sits 0.00m flush with deck outer edge
+        const endOffset = deckHalfW + rampHalfW * 0.45;
+        const gz = liveDeckZ + spec.zSide * (startOffset + (endOffset - startOffset) * sm);
         pts4D.push([gx, deckY, gz, hw]);
-        auxOpenings.push({ x: gx, z: gz, r: 46 });
+        auxOpenings.push({ x: gx, z: liveDeckZ, r: 44 });
       }
-      buildSlope(shoulderX, deckY, shoulderZ, snappedStreet.x, 0.6, snappedStreet.z);
+      goreEndIdx = pts4D.length - 1;
+      auxOpenings.push({ x: spec.shoulderX, z: shoulderDeckZ, r: 48 });
+      // Skip duplicate shoulder point by slicing first pushed slope point
+      const preLen = pts4D.length;
+      buildSlope(spec.shoulderX, deckY, shoulderZ, snappedStreet.x, 0.6, snappedStreet.z);
+      pts4D.splice(preLen, 1);
     }
 
-    // Add ramp visual ribbon
-    rampRibbons.push({ name: rampName, points: pts4D, halfW: rampMaxHalfW, kind: spec.kind });
+    // Add tapered ramp visual ribbon with exact gore side/range metadata
+    rampRibbons.push({
+      name: rampName,
+      points: pts4D,
+      halfW: rampHalfW,
+      kind: spec.kind,
+      goreStartIdx,
+      goreEndIdx,
+      zSide: spec.zSide,
+    });
 
-    // Add driveable ramp corridors (overlap cleanly with both street and Gardiner deck)
+    // Add driveable ramp corridors (no lane assist — purely smooth elevation & street metadata!)
     for (let s = 0; s < pts4D.length - 1; s++) {
       corridors.push({
         id: nextCorridorId++,
@@ -574,51 +644,74 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
         oneway: true,
         isElevated: false,
         isRamp: true,
-        isGore: spec.kind === 'entrance' ? s >= slopeSteps : s < goreSteps,
+        isGore: s >= goreStartIdx && s < goreEndIdx,
       });
     }
 
-    // Smooth street-level connector flare so entrance/exit merges comfortably with street
-    const streetApproach = pts4D[spec.kind === 'entrance' ? 0 : pts4D.length - 1];
-    const streetNext = pts4D[spec.kind === 'entrance' ? 1 : pts4D.length - 2];
-    if (streetApproach && streetNext) {
-      const sdx = streetNext[0] - streetApproach[0];
-      const sdz = streetNext[2] - streetApproach[2];
+    // Overhead Ontario highway gantry signs placed DIRECTLY ON the ramps & diverges
+    if (spec.kind === 'entrance') {
+      const signIdx = Math.min(pts4D.length - 2, Math.max(2, Math.round(slopeSteps * 0.24)));
+      const pA = pts4D[signIdx];
+      const pB = pts4D[signIdx + 1];
+      const sdx = pB[0] - pA[0];
+      const sdz = pB[2] - pA[2];
       const sYaw = Math.atan2(sdx, sdz);
+      highwaySigns.push({
+        x: pA[0],
+        y: pA[1] + 5.6,
+        z: pA[2],
+        yaw: sYaw + Math.PI,
+        label: expLabel,
+        sublabel: `ON-RAMP · ${spec.streetLabel}`,
+        color: '#006B54',
+        width: 9.2,
+        height: 2.5,
+        arrow: 'up',
+        isGantry: true,
+        roadHalfW: pA[3] + 0.9,
+      });
+    } else {
+      // Main Gardiner deck overhead exit sign directly before the diverge
+      const divergeX = spec.shoulderX - spec.dir * spec.goreLen;
+      const gantryX = divergeX - spec.dir * 26;
+      const gZ = sampleDeckZ(spec.deck, gantryX);
+      const nextZ = sampleDeckZ(spec.deck, gantryX + spec.dir * 10);
+      const deckYaw = Math.atan2(spec.dir * 10, nextZ - gZ);
+      highwaySigns.push({
+        x: gantryX,
+        y: deckY + 6.4,
+        z: gZ,
+        yaw: deckYaw + Math.PI,
+        label: `EXIT · ${spec.streetLabel}`,
+        sublabel: expLabel,
+        color: '#006B54',
+        width: 11.2,
+        height: 2.6,
+        arrow: spec.zSide > 0 ? 'right' : 'left',
+        isGantry: true,
+        roadHalfW: 6.4,
+      });
 
-      if (spec.kind === 'entrance') {
-        // Prominent Ontario highway entrance sign facing drivers entering the ramp!
-        highwaySigns.push({
-          x: streetApproach[0] - (sdx / (Math.hypot(sdx, sdz) || 1)) * 6,
-          y: 5.6,
-          z: streetApproach[2] - (sdz / (Math.hypot(sdx, sdz) || 1)) * 6,
-          yaw: sYaw + Math.PI,
-          label: expLabel,
-          sublabel: `ON-RAMP · ${spec.streetLabel}`,
-          color: '#006B54',
-          width: 9.8,
-          height: 2.6,
-          arrow: 'up',
-          isGantry: true,
-          roadHalfW: rampMaxHalfW + 0.8,
-        });
-      } else {
-        // Overhead exit gantry directly on the Gardiner deck before the diverge!
-        highwaySigns.push({
-          x: mergePt[0] - fx * 30,
-          y: deckY + 6.4,
-          z: mergePt[1] + spec.zSide * 2.0,
-          yaw: Math.atan2(fx, fz) + Math.PI,
-          label: `EXIT · ${spec.streetLabel}`,
-          sublabel: expLabel,
-          color: '#006B54',
-          width: 10.6,
-          height: 2.5,
-          arrow: spec.zSide > 0 ? 'right' : 'left',
-          isGantry: true,
-          roadHalfW: 6.4,
-        });
-      }
+      // Secondary confirmation gantry placed directly ON the exit ramp itself
+      const rampSignIdx = Math.min(pts4D.length - 2, goreEndIdx + Math.round(slopeSteps * 0.25));
+      const pA = pts4D[rampSignIdx];
+      const pB = pts4D[rampSignIdx + 1];
+      const sdx = pB[0] - pA[0];
+      const sdz = pB[2] - pA[2];
+      highwaySigns.push({
+        x: pA[0],
+        y: pA[1] + 5.4,
+        z: pA[2],
+        yaw: Math.atan2(sdx, sdz) + Math.PI,
+        label: spec.streetLabel,
+        sublabel: 'EXIT ONLY',
+        color: '#006B54',
+        width: 8.6,
+        height: 2.2,
+        arrow: 'up',
+        isGantry: true,
+        roadHalfW: pA[3] + 0.9,
+      });
     }
   }
 
