@@ -24,6 +24,7 @@ export interface GtaHighwayDeck {
 export interface GtaClosedExit {
   name: string;
   highway: string;
+  points?: Array<[number, number, number]>;
   /** Diverge anchor point on outer shoulder */
   startX: number;
   startY: number;
@@ -55,7 +56,7 @@ export const GTA_HUB_COORDS = {
   sq1: { x: -21120, z: 5780 },
   int404: { x: 3380, z: -12780 },
   int401_427: { x: -16840, z: -3780 },
-  int401_403: { x: -22570, z: 2000 },
+  int401_403: { x: -21200, z: 0 },
 } as const;
 
 export const GTA_HUB_DESTINATIONS: GtaHubDestination[] = [
@@ -221,6 +222,33 @@ export function buildGtaHighwayNetwork(opts: {
   const signs: HighwaySign[] = [];
   const pierPositions: Array<{ x: number; z: number; topY: number; yaw: number }> = [];
   const lightPositions: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+  const exitNumbers: Record<string, string> = {
+    'JAMESON AVE': '1',
+    'PARKSIDE DR / HIGH PARK': '2',
+    'SOUTH KINGSWAY': '3',
+    'ISLINGTON AVE': '4',
+    'KIPLING AVE': '5',
+    'DIXIE RD': '6',
+    'CAWTHRA RD': '7',
+    'ROYAL YORK RD': '8',
+    'DON MILLS RD': '6',
+    'EGLINTON AVE E': '4',
+    'LAWRENCE AVE E': '5',
+    'YORK MILLS RD': '7',
+    'BAYVIEW AVE': '369',
+    'YONGE ST': '369',
+    'ALLEN RD / DUFFERIN': '364',
+    'HWY 400 N / BARRIE': '359',
+    'WESTON RD / ISLINGTON': '349',
+    'DIXIE RD / CARLINGVIEW': '335',
+    'HURONTARIO ST': '333',
+    'KEELE ST': '356',
+    'DUNDAS ST W': '2',
+    'BURNHAMTHORPE RD': '5',
+    'RATHBURN RD': '7',
+    'EGLINTON AVE W': '11',
+    'MAVIS RD': '20',
+  };
 
   const pushDriveableDeck = (
     name: string,
@@ -281,7 +309,8 @@ export function buildGtaHighwayNetwork(opts: {
     frac: number,
     highway: string,
     exitLabel: string,
-    side: 1 | -1 = 1
+    side: 1 | -1 = 1,
+    roadHalfW = 7.4
   ) => {
     const idx = Math.max(2, Math.min(line.length - 3, Math.floor(frac * (line.length - 1))));
     const a = line[idx];
@@ -294,8 +323,9 @@ export function buildGtaHighwayNetwork(opts: {
     const rx = -fz;
     const rz = fx;
 
-    const startX = a[0] + rx * side * 7.2;
-    const startZ = a[2] + rz * side * 7.2;
+    const shoulderOffset = Math.max(2, roadHalfW - 0.2);
+    const startX = a[0] + rx * side * shoulderOffset;
+    const startZ = a[2] + rz * side * shoulderOffset;
     const startY = a[1];
 
     const rampLen = 115;
@@ -326,14 +356,14 @@ export function buildGtaHighwayNetwork(opts: {
       y: ga[1] + 6.8,
       z: ga[2],
       yaw: gYaw + Math.PI,
-      label: `EXIT · ${exitLabel}`,
-      sublabel: 'RAMP CLOSED · NO ACCESS',
+      label: highway.toUpperCase(),
+      sublabel: `EXIT ${exitNumbers[exitLabel] ?? 'RAMP'} · ${exitLabel} · CLOSED`,
       color: '#006B54',
       width: 11.8,
       height: 2.7,
       arrow: side > 0 ? 'right' : 'left',
       isGantry: true,
-      roadHalfW: 7.4,
+      roadHalfW,
     });
   };
 
@@ -343,7 +373,8 @@ export function buildGtaHighwayNetwork(opts: {
     label: string,
     sublabel: string,
     color = '#006B54',
-    arrow: 'left' | 'right' | 'up' = 'up'
+    arrow: 'left' | 'right' | 'up' = 'up',
+    roadHalfW = 7.4
   ) => {
     const idx = Math.max(1, Math.min(line.length - 2, Math.floor(frac * (line.length - 1))));
     const a = line[idx];
@@ -360,7 +391,32 @@ export function buildGtaHighwayNetwork(opts: {
       height: 2.7,
       arrow,
       isGantry: true,
-      roadHalfW: 7.4,
+      roadHalfW,
+    });
+  };
+
+  const pushInterchangeSign = (
+    x: number,
+    y: number,
+    z: number,
+    label: string,
+    exitText: string,
+    arrow: 'left' | 'right' | 'up' = 'right',
+    roadHalfW = 7.4
+  ) => {
+    signs.push({
+      x,
+      y,
+      z,
+      yaw: 0,
+      label,
+      sublabel: exitText,
+      color: '#006B54',
+      width: 14.2,
+      height: 2.8,
+      arrow,
+      isGantry: true,
+      roadHalfW,
     });
   };
 
@@ -379,6 +435,8 @@ export function buildGtaHighwayNetwork(opts: {
       [GTA_HUB_COORDS.sherway.x, deckY, GTA_HUB_COORDS.sherway.z], // Sherway Gardens / 427
       [-16750, deckY, 4880], // Dixie / Cawthra
       [-19050, deckY, 6180], // QEW / Hwy 403 split
+      [-20550, deckY, 6900],
+      [-21120, deckY, 7400], // Hurontario St
     ],
     220
   );
@@ -430,7 +488,7 @@ export function buildGtaHighwayNetwork(opts: {
   pushOverheadSignAt(dvpNb, 0.90, 'HWY 401 W / 404', 'FOLLOW 401 W · 404 N CLOSED', '#006B54', 'left');
   pushOverheadSignAt(dvpSb, 0.85, 'DOWNTOWN TORONTO', 'GARDINER EXPY W · 1 KM', '#006B54', 'up');
 
-  // C) Hwy 401 West: 404/DVP (+3380, -12780) -> 401/427/Pearson (-16840, -3780) -> 401/403 (-22570, +2000)
+  // C) Hwy 401 West: 404/DVP -> 401/427/Pearson -> Hurontario / 403
   const hwy401Spine = catmullRom3D(
     [
       [GTA_HUB_COORDS.int404.x, deckY, GTA_HUB_COORDS.int404.z],
@@ -445,23 +503,24 @@ export function buildGtaHighwayNetwork(opts: {
     ],
     220
   );
-  const hwy401Wb = offsetPolyline(hwy401Spine, deckSep); // Heading West/SW
-  const hwy401Eb = offsetPolyline(hwy401Spine, -deckSep).reverse(); // Heading East/NE
-  pushDriveableDeck('Hwy 401 Express W', hwy401Wb, hwyHalfW + 0.6, 4, true, false);
-  pushDriveableDeck('Hwy 401 Express E', hwy401Eb, hwyHalfW + 0.6, 4, true, false);
+  const hwy401LaneOffset = 21.5;
+  const hwy401HalfW = 18.8;
+  const hwy401Wb = offsetPolyline(hwy401Spine, hwy401LaneOffset); // Heading West/SW
+  const hwy401Eb = offsetPolyline(hwy401Spine, -hwy401LaneOffset).reverse(); // Heading East/NE
+  pushDriveableDeck('Hwy 401 W', hwy401Wb, hwy401HalfW, 10, true, false);
+  pushDriveableDeck('Hwy 401 E', hwy401Eb, hwy401HalfW, 10, true, false);
 
-  pushClosedExitAt(hwy401Wb, 0.14, 'Hwy 401 W', 'BAYVIEW AVE', -1);
-  pushClosedExitAt(hwy401Wb, 0.25, 'Hwy 401 W', 'YONGE ST', -1);
-  pushClosedExitAt(hwy401Wb, 0.36, 'Hwy 401 W', 'ALLEN RD / DUFFERIN', -1);
-  pushClosedExitAt(hwy401Wb, 0.49, 'Hwy 401 W', 'HWY 400 N / BARRIE', -1);
-  pushClosedExitAt(hwy401Wb, 0.61, 'Hwy 401 W', 'WESTON RD / ISLINGTON', -1);
-  pushClosedExitAt(hwy401Wb, 0.72, 'Hwy 401 W', 'DIXIE RD / CARLINGVIEW', -1);
-  pushClosedExitAt(hwy401Wb, 0.87, 'Hwy 401 W', 'HURONTARIO ST', -1);
-  pushClosedExitAt(hwy401Eb, 0.50, 'Hwy 401 E', 'KEELE ST', -1);
+  pushClosedExitAt(hwy401Wb, 0.14, 'Hwy 401 W', 'BAYVIEW AVE', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Wb, 0.25, 'Hwy 401 W', 'YONGE ST', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Wb, 0.36, 'Hwy 401 W', 'ALLEN RD / DUFFERIN', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Wb, 0.49, 'Hwy 401 W', 'HWY 400 N / BARRIE', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Wb, 0.61, 'Hwy 401 W', 'WESTON RD / ISLINGTON', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Wb, 0.72, 'Hwy 401 W', 'DIXIE RD / CARLINGVIEW', -1, hwy401HalfW);
+  pushClosedExitAt(hwy401Eb, 0.50, 'Hwy 401 E', 'KEELE ST', -1, hwy401HalfW);
 
-  pushOverheadSignAt(hwy401Wb, 0.08, 'HWY 401 EXPRESS W', 'PEARSON YYZ 20 KM · HWY 403', '#006B54', 'up');
-  pushOverheadSignAt(hwy401Wb, 0.76, 'PEARSON AIRPORT YYZ', 'HWY 427 S TO SHERWAY · EXIT OPEN', '#006B54', 'right');
-  pushOverheadSignAt(hwy401Eb, 0.16, 'HWY 401 EXPRESS E', 'YONGE · DVP / 404 · DOWNTOWN', '#006B54', 'up');
+  pushOverheadSignAt(hwy401Wb, 0.08, 'HWY 401 W', 'PEARSON YYZ · HWY 427 S', '#006B54', 'up', hwy401HalfW);
+  pushOverheadSignAt(hwy401Wb, 0.76, 'HWY 401 W', 'EXIT 333 · HURONTARIO ST / SQ1', '#006B54', 'right', hwy401HalfW);
+  pushOverheadSignAt(hwy401Eb, 0.16, 'HWY 401 E', 'HWY 404 N · DVP S · DOWNTOWN', '#006B54', 'up', hwy401HalfW);
 
   // D) Hwy 427 (North-South Expressway connecting Sherway Gardens <-> 401/427/Pearson!)
   const hwy427Spine = catmullRom3D(
@@ -506,6 +565,46 @@ export function buildGtaHighwayNetwork(opts: {
   pushOverheadSignAt(hwy403Nb, 0.12, 'HWY 403 · SQUARE ONE', 'CITY CENTRE · HWY 401', '#006B54', 'up');
   pushOverheadSignAt(hwy403Sb, 0.22, 'HWY 403 S', 'SQUARE ONE · QEW TORONTO', '#006B54', 'up');
 
+  // Hurontario is the local north-south spine between the QEW and 401.
+  const hurontario = catmullRom3D(
+    [
+      [-21120, 0.62, 7400],
+      [-21140, 0.62, 6650],
+      [-21120, 0.62, GTA_HUB_COORDS.sq1.z + 390],
+      [-21130, 0.62, 4300],
+      [-21170, 0.62, 2500],
+      [GTA_HUB_COORDS.int401_403.x, 0.62, GTA_HUB_COORDS.int401_403.z],
+    ],
+    70
+  );
+  const hurontarioNorthbound = offsetPolyline(hurontario, 8.5);
+  const hurontarioSouthbound = offsetPolyline(hurontario, -8.5).reverse();
+  pushDriveableDeck('Hurontario St N', hurontarioNorthbound, 5.1, 2, false, false, false, true);
+  pushDriveableDeck('Hurontario St S', hurontarioSouthbound, 5.1, 2, false, false, false, true);
+
+  const connectHighwayToHurontario = (
+    name: string,
+    highwayLine: Array<[number, number, number]>,
+    roadPoint: [number, number, number]
+  ) => {
+    const hp = highwayLine[closestIndexOnLine(highwayLine, roadPoint[0], roadPoint[2])];
+    const rampPts = catmullRom3D(
+      [
+        hp,
+        [(hp[0] + roadPoint[0]) * 0.5, (hp[1] + roadPoint[1]) * 0.5 + 2.4, (hp[2] + roadPoint[2]) * 0.5],
+        roadPoint,
+      ],
+      45
+    );
+    pushDriveableDeck(name, rampPts, 6.2, 2, false, true, false, false);
+  };
+  connectHighwayToHurontario('QEW W / Hurontario Exit', qewWb, hurontarioNorthbound[0]);
+  connectHighwayToHurontario('QEW E / Hurontario Exit', qewEb, hurontarioSouthbound[hurontarioSouthbound.length - 1]);
+  connectHighwayToHurontario('401 W / Hurontario Exit', hwy401Wb, hurontarioNorthbound[hurontarioNorthbound.length - 1]);
+  connectHighwayToHurontario('401 E / Hurontario Exit', hwy401Eb, hurontarioSouthbound[0]);
+  pushOverheadSignAt(qewWb, 0.96, 'QEW W', 'EXIT 1 · HURONTARIO ST / SQ1', '#006B54', 'right');
+  pushOverheadSignAt(hwy401Wb, 0.98, 'HWY 401 W', 'EXIT 333 · HURONTARIO ST / SQ1', '#006B54', 'right', hwy401HalfW);
+
   // ── 2. STRUCTURAL-ONLY INTERCHANGE STUBS (closed/barricaded flyovers & overpasses!) ──
   const addClosedStub = (
     name: string,
@@ -544,34 +643,116 @@ export function buildGtaHighwayNetwork(opts: {
     }
   };
 
+  const addParcloRamp = (
+    name: string,
+    highway: string,
+    cx: number,
+    cz: number,
+    rotation: number,
+    yBase: number,
+    radius = 420
+  ) => {
+    const localPts: Array<[number, number]> = [
+      [-radius * 1.15, -radius * 0.05],
+      [-radius * 0.9, -radius * 0.52],
+      [-radius * 0.42, -radius * 0.72],
+      [radius * 0.12, -radius * 0.6],
+      [radius * 0.55, -radius * 0.25],
+      [radius * 0.7, radius * 0.22],
+      [radius * 0.48, radius * 0.64],
+    ];
+    const cr = Math.cos(rotation);
+    const sr = Math.sin(rotation);
+    const controls = localPts.map(([x, z], i): [number, number, number] => [
+      cx + x * cr - z * sr,
+      yBase + Math.sin((i / (localPts.length - 1)) * Math.PI) * 2.5,
+      cz + x * sr + z * cr,
+    ]);
+    const pts = catmullRom3D(controls, 38);
+    const halfW = 5.2;
+    decks.push({ name, points: pts, halfW, lanes: 2, isClosedStub: true });
+
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    closedExits.push({
+      name,
+      highway,
+      points: pts,
+      startX: start[0],
+      startY: start[1],
+      startZ: start[2],
+      endX: end[0],
+      endY: end[1],
+      endZ: end[2],
+      yaw: Math.atan2(pts[1][0] - start[0], pts[1][2] - start[2]),
+      side: 1,
+    });
+
+    for (let i = 3; i < pts.length - 2; i += 5) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      pierPositions.push({
+        x: (a[0] + b[0]) * 0.5,
+        z: (a[2] + b[2]) * 0.5,
+        topY: (a[1] + b[1]) * 0.5 - 0.85,
+        yaw: Math.atan2(b[0] - a[0], b[2] - a[2]),
+      });
+    }
+  };
+
+  const addParcloSet = (name: string, highway: string, x: number, z: number, y: number) => {
+    for (let quadrant = 0; quadrant < 4; quadrant++) {
+      addParcloRamp(
+        `${name} Parclo Ramp ${quadrant + 1} (CLOSED)`,
+        highway,
+        x,
+        z,
+        quadrant * Math.PI * 0.5,
+        y + (quadrant % 2) * 2.5
+      );
+    }
+  };
+
   // Interchange 1: Hwy 404 / DVP / Hwy 401
   const i404 = GTA_HUB_COORDS.int404;
   addClosedStub('HWY 404 N (CLOSED)', i404.x, deckY + 6.5, i404.z + 180, i404.x, deckY + 6.5, i404.z - 920);
   addClosedStub('HWY 401 E (CLOSED)', i404.x - 120, deckY + 0.1, i404.z, i404.x + 1150, deckY + 0.1, i404.z);
-  signs.push({
-    x: i404.x,
-    y: deckY + 13.0,
-    z: i404.z - 220,
-    yaw: 0,
-    label: 'HWY 404 N · SCARBOROUGH 401 E',
-    sublabel: 'INTERCHANGE RAMP CLOSED',
-    color: '#c2410c',
-    width: 13.2,
-    height: 2.8,
-    arrow: 'up',
-    isGantry: true,
-    roadHalfW: 9.0,
-  });
+  addParcloSet('401 / 404 / DVP', 'HWY 401 / 404', i404.x, i404.z, deckY + 1.5);
+  pushInterchangeSign(i404.x, deckY + 13, i404.z - 220, 'HWY 401 W', 'EXIT 375 · HWY 404 N / DVP', 'right', 18.8);
+  pushInterchangeSign(i404.x + 180, deckY + 13, i404.z - 220, 'HWY 404 N', 'EXIT 1 · HWY 401 / DVP S', 'left');
 
   // Interchange 2: Hwy 401 / Hwy 427
   const i427 = GTA_HUB_COORDS.int401_427;
   addClosedStub('HWY 427 N (CLOSED)', i427.x, deckY + 6.6, i427.z + 180, i427.x - 240, deckY + 6.6, i427.z - 950);
   addClosedStub('DIXON FLYOVER (CLOSED)', i427.x + 220, deckY + 3.2, i427.z + 210, i427.x - 240, deckY + 3.2, i427.z - 180, 4.8);
+  addParcloSet('401 / 427', 'HWY 401 / 427', i427.x, i427.z, deckY + 2);
+  pushInterchangeSign(i427.x, deckY + 13, i427.z - 250, 'HWY 401 W', 'EXIT 348 · HWY 427 S / PEARSON', 'right', 18.8);
+  pushInterchangeSign(i427.x + 180, deckY + 13, i427.z - 250, 'HWY 427 N', 'EXIT 1 · HWY 401 / PEARSON', 'left');
 
   // Interchange 3: Hwy 401 / Hwy 403 / 410
   const i403 = GTA_HUB_COORDS.int401_403;
   addClosedStub('HWY 401 W (CLOSED)', i403.x + 120, deckY + 6.4, i403.z, i403.x - 1080, deckY + 6.4, i403.z + 320);
   addClosedStub('HWY 410 N (CLOSED)', i403.x, deckY + 0.1, i403.z + 150, i403.x - 420, deckY + 0.1, i403.z - 960);
+  addParcloSet('401 / 403 / 410', 'HWY 401 / 403 / 410', i403.x, i403.z, deckY + 1);
+  addParcloSet('QEW / 427', 'QEW / HWY 427', GTA_HUB_COORDS.sherway.x, GTA_HUB_COORDS.sherway.z, deckY + 1);
+  pushInterchangeSign(i403.x, deckY + 13, i403.z - 220, 'HWY 401 W', 'EXIT 333 · HWY 403 / SQUARE ONE', 'right', 18.8);
+  pushInterchangeSign(i403.x + 180, deckY + 13, i403.z - 220, 'HWY 403 W', 'EXIT 1 · HWY 401 / 410 N', 'left');
+  pushInterchangeSign(
+    GTA_HUB_COORDS.sherway.x,
+    deckY + 13,
+    GTA_HUB_COORDS.sherway.z - 220,
+    'QEW W',
+    'EXIT 119 · HWY 427 N / SHERWAY',
+    'right'
+  );
+  pushInterchangeSign(
+    GTA_HUB_COORDS.sherway.x + 180,
+    deckY + 13,
+    GTA_HUB_COORDS.sherway.z - 220,
+    'HWY 427 S',
+    'EXIT 1 · QEW W / GARDINER',
+    'left'
+  );
 
   // ── 3. ACCESSIBLE LIFE-SIZED HUB ROAD LOOPS & HIGHWAY ON/OFF RAMPS ──
   const buildHubLoopWithRamp = (
@@ -616,6 +797,22 @@ export function buildGtaHighwayNetwork(opts: {
     );
     pushDriveableDeck(`${hubName} Main Blvd`, crossEW, 7.4, 4, false, false, false, false);
     pushDriveableDeck(`${hubName} Centre Ave`, crossNS, 7.2, 4, false, false, false, false);
+
+    // Connected neighborhood blocks keep the three regional hubs drivable and busy.
+    for (let i = -2; i <= 2; i++) {
+      const x = cx + (i * rx) / 3.2;
+      const z = cz + (i * rz) / 3.2;
+      const northSouth = catmullRom3D(
+        [[x, 0.62, cz - rz * 0.72], [x, 0.62, cz], [x, 0.62, cz + rz * 0.72]],
+        60
+      );
+      const eastWest = catmullRom3D(
+        [[cx - rx * 0.78, 0.62, z], [cx, 0.62, z], [cx + rx * 0.78, 0.62, z]],
+        60
+      );
+      pushDriveableDeck(`${hubName} Local St ${i + 3}`, northSouth, 5.7, 2, false, false, false, false);
+      pushDriveableDeck(`${hubName} Local Ave ${i + 3}`, eastWest, 5.7, 2, false, false, false, false);
+    }
 
     // Smooth highway-to-hub accessible exit/entrance ramp pair
     const joinIdx = closestIndexOnLine(hwyLine, cx, cz);

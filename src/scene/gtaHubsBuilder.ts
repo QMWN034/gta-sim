@@ -203,6 +203,34 @@ function buildParkedCarCluster(
   group.add(mesh);
 }
 
+function buildInstancedBuildings(
+  group: THREE.Group,
+  specs: Array<{ x: number; z: number; width: number; depth: number; height: number }>,
+  palette: string[],
+  disposables: Array<{ dispose: () => void }>
+) {
+  if (specs.length === 0) return;
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.32, metalness: 0.48 });
+  const buildings = new THREE.InstancedMesh(geometry, material, specs.length);
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+
+  specs.forEach((spec, idx) => {
+    dummy.position.set(spec.x, spec.height * 0.5 + 0.5, spec.z);
+    dummy.scale.set(spec.width, spec.height, spec.depth);
+    dummy.rotation.y = ((idx % 5) - 2) * 0.035;
+    dummy.updateMatrix();
+    buildings.setMatrixAt(idx, dummy.matrix);
+    color.set(palette[idx % palette.length]);
+    buildings.setColorAt(idx, color);
+  });
+  buildings.instanceMatrix.needsUpdate = true;
+  if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
+  group.add(buildings);
+  disposables.push(geometry, material);
+}
+
 export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -245,17 +273,44 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   // ── 2. Highway Ribbons (merged BufferGeometries = ultra low draw calls!) ──
   const hwyTex3 = makeAsphaltRoadTexture(3, true);
   const hwyTex4 = makeAsphaltRoadTexture(4, true);
+  const hwyTex10 = makeAsphaltRoadTexture(10, true);
   const localTex = makeAsphaltRoadTexture(4, false);
+  const localTex2 = makeAsphaltRoadTexture(2, false);
   const hwyMat3 = new THREE.MeshStandardMaterial({ map: hwyTex3, roughness: 0.86, side: THREE.DoubleSide });
   const hwyMat4 = new THREE.MeshStandardMaterial({ map: hwyTex4, roughness: 0.86, side: THREE.DoubleSide });
   const localMat = new THREE.MeshStandardMaterial({ map: localTex, roughness: 0.88, side: THREE.DoubleSide });
+  const localMat2 = new THREE.MeshStandardMaterial({ map: localTex2, roughness: 0.88, side: THREE.DoubleSide });
+  const hwyMat10 = new THREE.MeshStandardMaterial({ map: hwyTex10, roughness: 0.86, side: THREE.DoubleSide });
   const closedDeckMat = new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.9, side: THREE.DoubleSide });
   const concreteDeckMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85, side: THREE.DoubleSide });
-  disposables.push(hwyTex3, hwyTex4, localTex, hwyMat3, hwyMat4, localMat, closedDeckMat, concreteDeckMat);
+  disposables.push(
+    hwyTex3,
+    hwyTex4,
+    hwyTex10,
+    localTex,
+    localTex2,
+    hwyMat3,
+    hwyMat4,
+    hwyMat10,
+    localMat,
+    localMat2,
+    closedDeckMat,
+    concreteDeckMat
+  );
 
   for (const d of gta.decks) {
     const roadGeo = buildRibbonGeometry(d.points, d.halfW, 0);
-    const mat = d.isClosedStub ? closedDeckMat : d.isLocal ? localMat : d.lanes >= 4 ? hwyMat4 : hwyMat3;
+    const mat = d.isClosedStub
+      ? closedDeckMat
+      : d.isLocal
+        ? d.lanes >= 4
+          ? localMat
+          : localMat2
+        : d.lanes >= 10
+          ? hwyMat10
+          : d.lanes >= 4
+            ? hwyMat4
+            : hwyMat3;
     const roadMesh = new THREE.Mesh(roadGeo, mat);
     group.add(roadMesh);
     disposables.push(roadGeo);
@@ -312,12 +367,15 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   disposables.push(barricadeTex, barricadeMat, stubMat);
 
   for (const ex of gta.closedExits) {
-    const stubGeo = buildRibbonGeometry(
+    const stubPoints: Array<[number, number, number]> =
+      ex.points ??
       [
         [ex.startX, ex.startY, ex.startZ],
         [(ex.startX + ex.endX) * 0.5, (ex.startY + ex.endY) * 0.5, (ex.startZ + ex.endZ) * 0.5],
         [ex.endX, ex.endY, ex.endZ],
-      ],
+      ];
+    const stubGeo = buildRibbonGeometry(
+      stubPoints,
       4.4,
       0.04
     );
@@ -326,12 +384,23 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
     disposables.push(stubGeo);
 
     // Striped CLOSED barricade wall spanning the ramp mouth near the diverge
-    const bx = ex.startX + (ex.endX - ex.startX) * 0.16;
-    const by = ex.startY + (ex.endY - ex.startY) * 0.16 + 1.15;
-    const bz = ex.startZ + (ex.endZ - ex.startZ) * 0.16;
+    const gateIndex = Math.max(1, Math.floor((stubPoints.length - 1) * 0.16));
+    const gatePoint = ex.points
+      ? stubPoints[gateIndex]
+      : [
+          ex.startX + (ex.endX - ex.startX) * 0.16,
+          ex.startY + (ex.endY - ex.startY) * 0.16,
+          ex.startZ + (ex.endZ - ex.startZ) * 0.16,
+        ];
+    const nextPoint = stubPoints[Math.min(stubPoints.length - 1, gateIndex + 1)];
+    const bx = gatePoint[0];
+    const by = gatePoint[1] + 1.15;
+    const bz = gatePoint[2];
     const gate = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.9, 0.7), barricadeMat);
     gate.position.set(bx, by, bz);
-    gate.rotation.y = ex.yaw;
+    gate.rotation.y = ex.points
+      ? Math.atan2(nextPoint[0] - gatePoint[0], nextPoint[2] - gatePoint[2])
+      : ex.yaw;
     group.add(gate);
     disposables.push(gate.geometry);
   }
@@ -384,6 +453,21 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   }
   buildParkedCarCluster(group, swX, swZ - 145, 4, 24, 10.5, 13, parkCarGeo, carPalette, disposables);
   buildParkedCarCluster(group, swX, swZ + 150, 4, 24, 10.5, 13, parkCarGeo, carPalette, disposables);
+  buildInstancedBuildings(
+    group,
+    [
+      { x: swX - 520, z: swZ - 300, width: 120, depth: 100, height: 38 },
+      { x: swX - 520, z: swZ + 300, width: 105, depth: 115, height: 52 },
+      { x: swX + 520, z: swZ - 300, width: 145, depth: 105, height: 44 },
+      { x: swX + 520, z: swZ + 300, width: 110, depth: 100, height: 35 },
+      { x: swX - 690, z: swZ, width: 150, depth: 125, height: 24 },
+      { x: swX + 700, z: swZ + 30, width: 160, depth: 135, height: 30 },
+      { x: swX - 300, z: swZ - 470, width: 190, depth: 88, height: 24 },
+      { x: swX + 330, z: swZ + 470, width: 180, depth: 95, height: 29 },
+    ],
+    ['#93a9b5', '#bcc8cf', '#667f8e', '#d2d7d9'],
+    disposables
+  );
 
   // ── 5. HUB 3: TORONTO PEARSON INTERNATIONAL AIRPORT (YYZ) ──
   const apX = GTA_HUB_COORDS.airport.x;
@@ -432,6 +516,22 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
     parkedPlane.rotation.y = Math.PI;
     group.add(parkedPlane);
   }
+
+  buildInstancedBuildings(
+    group,
+    [
+      { x: apX - 1120, z: apZ - 560, width: 310, depth: 190, height: 18 },
+      { x: apX - 1080, z: apZ + 110, width: 270, depth: 160, height: 15 },
+      { x: apX + 1100, z: apZ - 520, width: 290, depth: 180, height: 21 },
+      { x: apX + 1140, z: apZ + 160, width: 260, depth: 170, height: 16 },
+      { x: apX + 860, z: apZ + 710, width: 150, depth: 120, height: 68 },
+      { x: apX + 650, z: apZ + 820, width: 135, depth: 110, height: 52 },
+      { x: apX - 800, z: apZ + 720, width: 220, depth: 130, height: 20 },
+      { x: apX - 520, z: apZ + 760, width: 190, depth: 120, height: 22 },
+    ],
+    ['#8897a0', '#a8b2b8', '#c4cbd0', '#64717b'],
+    disposables
+  );
 
   // Live animated widebody airliner flying approach & climb over Hwy 401!
   const flyingPlane = buildSimpleAirliner(planeBodyMat, planeTailMat, planeDarkMat);
@@ -492,6 +592,162 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   buildParkedCarCluster(group, sqX - 60, sqZ - 210, 4, 28, 10.5, 13, parkCarGeo, carPalette, disposables);
   buildParkedCarCluster(group, sqX - 60, sqZ + 215, 4, 26, 10.5, 13, parkCarGeo, carPalette, disposables);
 
+  const cityCentreTowers: Array<{ x: number; z: number; width: number; depth: number; height: number }> = [];
+  const towerOffsets = [-800, -560, -180, 180, 560, 800];
+  towerOffsets.forEach((dx, col) => {
+    towerOffsets.forEach((dz, row) => {
+      if (Math.abs(dx) < 270 && Math.abs(dz) < 180) return;
+      if (Math.hypot(dx - 275, dz + 75) < 120 || Math.hypot(dx - 335, dz + 15) < 120) return;
+      if (Math.hypot(dx + 310, dz - 125) < 120) return;
+      const height = 32 + ((col * 7 + row * 11) % 8) * 13;
+      cityCentreTowers.push({
+        x: sqX + dx,
+        z: sqZ + dz,
+        width: 48 + ((col + row) % 3) * 12,
+        depth: 42 + ((col * 2 + row) % 4) * 8,
+        height,
+      });
+    });
+  });
+  buildInstancedBuildings(
+    group,
+    cityCentreTowers,
+    ['#718ba0', '#8ca4b4', '#b6c1c7', '#4b6578', '#aeb8bf'],
+    disposables
+  );
+
+  // Hazel McCallion LRT runs in the Hurontario median between the QEW and 401.
+  const lrtRoute: Array<[number, number, number]> = [
+    [-21120, 1.05, 7400],
+    [-21140, 1.05, 6650],
+    [-21120, 1.05, sqZ],
+    [-21120, 1.05, 4300],
+    [-21170, 1.05, 2500],
+    [-21200, 1.05, 0],
+  ];
+  const offsetTrack = (offset: number) =>
+    lrtRoute.map((p, i) => {
+      const prev = lrtRoute[Math.max(0, i - 1)];
+      const next = lrtRoute[Math.min(lrtRoute.length - 1, i + 1)];
+      const dx = next[0] - prev[0];
+      const dz = next[2] - prev[2];
+      const len = Math.hypot(dx, dz) || 1;
+      return [p[0] - (dz / len) * offset, p[1], p[2] + (dx / len) * offset] as [number, number, number];
+    });
+  const lrtBedMat = new THREE.MeshStandardMaterial({ color: '#555b60', roughness: 0.95 });
+  const lrtRailMat = new THREE.MeshStandardMaterial({ color: '#aeb6bd', metalness: 0.82, roughness: 0.28 });
+  const lrtBed = new THREE.Mesh(buildRibbonGeometry(lrtRoute, 3.0), lrtBedMat);
+  group.add(lrtBed);
+  disposables.push(lrtBed.geometry, lrtBedMat);
+  for (const offset of [-0.95, 0.95]) {
+    const railGeo = buildRibbonGeometry(offsetTrack(offset), 0.11, 0.13);
+    group.add(new THREE.Mesh(railGeo, lrtRailMat));
+    disposables.push(railGeo);
+  }
+  disposables.push(lrtRailMat);
+
+  const lrtLength = lrtRoute.slice(1).reduce(
+    (sum, point, idx) => sum + Math.hypot(point[0] - lrtRoute[idx][0], point[2] - lrtRoute[idx][2]),
+    0
+  );
+  const sleeperGeo = new THREE.BoxGeometry(5.4, 0.22, 0.36);
+  const sleeperMat = new THREE.MeshStandardMaterial({ color: '#3e4348', roughness: 0.95 });
+  const sleeperCount = Math.ceil(lrtLength / 42);
+  const sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount);
+  const sleeperDummy = new THREE.Object3D();
+  for (let i = 0; i < sleeperCount; i++) {
+    const distance = (i / sleeperCount) * lrtLength;
+    let remaining = distance;
+    let segment = 0;
+    while (segment < lrtRoute.length - 2) {
+      const a = lrtRoute[segment];
+      const b = lrtRoute[segment + 1];
+      const length = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (remaining <= length) {
+        const t = remaining / (length || 1);
+        sleeperDummy.position.set(a[0] + (b[0] - a[0]) * t, 1.08, a[2] + (b[2] - a[2]) * t);
+        sleeperDummy.rotation.y = Math.atan2(b[0] - a[0], b[2] - a[2]);
+        break;
+      }
+      remaining -= length;
+      segment++;
+    }
+    sleeperDummy.updateMatrix();
+    sleepers.setMatrixAt(i, sleeperDummy.matrix);
+  }
+  sleepers.instanceMatrix.needsUpdate = true;
+  group.add(sleepers);
+  disposables.push(sleeperGeo, sleeperMat);
+
+  const stationSigns: Array<{ z: number; label: string }> = [
+    { z: 7280, label: 'QEW' },
+    { z: 6620, label: 'DUNDAS' },
+    { z: sqZ, label: 'SQUARE ONE' },
+    { z: 4200, label: 'EGLINTON' },
+    { z: 250, label: '401' },
+  ];
+  const makeLrtStationTexture = (label: string) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#006b54';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 112);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 52px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`HURONTARIO · ${label}`, 256, 64, 470);
+    return new THREE.CanvasTexture(canvas);
+  };
+  stationSigns.forEach((station) => {
+    const texture = makeLrtStationTexture(station.label);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const signMat = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(18, 4.5), signMat);
+    sign.position.set(-21134, 6.5, station.z);
+    sign.rotation.y = Math.PI * 0.5;
+    group.add(sign);
+    disposables.push(texture, signMat, sign.geometry);
+
+    for (const side of [-1, 1]) {
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.45, 58), concretePlaza);
+      platform.position.set(-21120 + side * 2.35, 0.62, station.z);
+      group.add(platform);
+      disposables.push(platform.geometry);
+    }
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.45, 8), roofWhite);
+    canopy.position.set(-21120, 5.2, station.z);
+    group.add(canopy);
+    disposables.push(canopy.geometry);
+  });
+
+  const lrtTrains: THREE.Group[] = [];
+  for (let trainIndex = 0; trainIndex < 2; trainIndex++) {
+    const train = new THREE.Group();
+    for (let carIndex = 0; carIndex < 2; carIndex++) {
+      const car = new THREE.Mesh(
+        new THREE.BoxGeometry(2.8, 3.2, 20),
+        new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.32, metalness: 0.38 })
+      );
+      car.position.z = carIndex * 20 - 10;
+      train.add(car);
+      const windows = new THREE.Mesh(
+        new THREE.BoxGeometry(2.88, 1.15, 17.2),
+        new THREE.MeshStandardMaterial({ color: '#18364b', metalness: 0.5, roughness: 0.2 })
+      );
+      windows.position.set(0, 0.55, car.position.z);
+      train.add(windows);
+      disposables.push(car.geometry, car.material, windows.geometry, windows.material);
+    }
+    train.position.y = 2.2;
+    group.add(train);
+    lrtTrains.push(train);
+  }
+
   // Subtle greenbelt roadside trees near the 3 outer hubs
   const treeGeo = new THREE.ConeGeometry(5.5, 14, 7);
   const treeMat = new THREE.MeshStandardMaterial({ color: '#1f5e36', roughness: 0.92 });
@@ -520,6 +776,24 @@ export function buildGtaHubs(gta: GtaHighwayNetwork): GtaHubsScene {
   disposables.push(treeGeo, treeMat);
 
   const update = (elapsedSec: number) => {
+    for (let i = 0; i < lrtTrains.length; i++) {
+      let distance = (elapsedSec * 18 + i * lrtLength * 0.5) % lrtLength;
+      if (i === 1) distance = lrtLength - distance;
+      for (let segment = 0; segment < lrtRoute.length - 1; segment++) {
+        const a = lrtRoute[segment];
+        const b = lrtRoute[segment + 1];
+        const length = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        if (distance <= length || segment === lrtRoute.length - 2) {
+          const t = Math.min(1, distance / (length || 1));
+          const train = lrtTrains[i];
+          train.position.set(a[0] + (b[0] - a[0]) * t, 2.2, a[2] + (b[2] - a[2]) * t);
+          train.rotation.y = Math.atan2(b[0] - a[0], b[2] - a[2]) + (i === 1 ? Math.PI : 0);
+          break;
+        }
+        distance -= length;
+      }
+    }
+
     // Animate widebody airliner gliding smoothly in a wide oval over Pearson Airport
     const a = elapsedSec * 0.09;
     const fx = apX - 180 + Math.cos(a) * 1050;
