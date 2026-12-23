@@ -119,6 +119,30 @@ export function distToSegmentSq(px: number, pz: number, ax: number, az: number, 
   return (px - cx) ** 2 + (pz - cz) ** 2;
 }
 
+/**
+ * Returns true ONLY if (x, z) sits cleanly on a sidewalk outside every ground roadway
+ * and outside every intersection box (prevents pedestrians standing/walking in streets).
+ */
+export function isSafeSidewalkPoint(
+  x: number,
+  z: number,
+  groundCorridors: RoadCorridor[],
+  intersections: Array<{ x: number; z: number; boxHalfW: number }>,
+  pad = 0.85
+): boolean {
+  for (let i = 0; i < intersections.length; i++) {
+    const n = intersections[i];
+    const clear = n.boxHalfW + 0.8;
+    if ((x - n.x) ** 2 + (z - n.z) ** 2 < clear * clear) return false;
+  }
+  for (let i = 0; i < groundCorridors.length; i++) {
+    const g = groundCorridors[i];
+    const clear = g.halfW + pad;
+    if (distToSegmentSq(x, z, g.ax, g.az, g.bx, g.bz) < clear * clear) return false;
+  }
+  return true;
+}
+
 function segmentIntersection2D(
   ax: number, az: number, bx: number, bz: number,
   cx: number, cz: number, dx: number, dz: number
@@ -715,7 +739,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
-  // Smooth turnaround loops at E & W ends of Gardiner
+  // Smooth turnaround loops & Ontario construction lead-up warnings at E & W ends of Gardiner
   if (ENABLE_GARDINER_END_LOOPS) {
     for (const [endIdx, dir] of [
       [0, -1],
@@ -725,20 +749,30 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
       const eb = ebPts[endIdx];
       const midZ = (wb[1] + eb[1]) * 0.5;
       const halfSpan = Math.abs(eb[1] - wb[1]) * 0.5;
-      highwaySigns.push({
-        x: wb[0] - dir * 32,
-        y: deckY + 6.2,
-        z: midZ,
-        yaw: dir > 0 ? -Math.PI / 2 : Math.PI / 2,
-        label: dir > 0 ? 'GARDINER E ENDS' : 'GARDINER W ENDS',
-        sublabel: 'U-TURN LOOP AHEAD',
-        color: '#b45309',
-        width: 10.2,
-        height: 2.5,
-        arrow: 'up',
-        isGantry: true,
-        roadHalfW: 15.0,
-      });
+      const signYaw = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+
+      // Progressive orange construction warning gantries leading up to the turnaround loop
+      for (const [distBack, title, sub] of [
+        [240, 'CONSTRUCTION AHEAD · 500m', 'U-TURN LOOP AHEAD · SLOW'],
+        [120, 'CONSTRUCTION AHEAD · 250m', 'PREPARE TO U-TURN'],
+        [30, dir > 0 ? 'GARDINER E ENDS · U-TURN' : 'GARDINER W ENDS · U-TURN', 'CONSTRUCTION ZONE'],
+      ] as const) {
+        const sx = wb[0] - dir * distBack;
+        highwaySigns.push({
+          x: sx,
+          y: deckY + 6.2,
+          z: midZ,
+          yaw: signYaw,
+          label: title,
+          sublabel: sub,
+          color: '#c2410c',
+          width: 11.4,
+          height: 2.5,
+          arrow: 'up',
+          isGantry: true,
+          roadHalfW: 15.0,
+        });
+      }
       const loopPts: Array<[number, number, number, number]> = [];
       const loopSteps = 26;
       for (let k = 0; k <= loopSteps; k++) {
@@ -1006,6 +1040,60 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     };
   });
 
+  // 3 continuous downtown TTC Nova Bus routes (rubber-tire buses, distinct from streetcar rails!)
+  const busRouteDefs: Array<{ name: string; color: string; anchors: Array<[number, number, string?]> }> = [
+    {
+      name: '6 BAY',
+      color: '#da291c',
+      anchors: [
+        [140, 210, 'Queens Quay'],
+        [240, 60, 'Bay Street'],
+        [280, -240, 'Bay Street'],
+        [160, -490, 'Bay Street'],
+        [0, -460, 'King Street'],
+        [45, -140, 'Front Street'],
+        [95, 130, 'Bremner Boulevard'],
+      ],
+    },
+    {
+      name: '121 FORT YORK',
+      color: '#b91c1c',
+      anchors: [
+        [-580, 240, 'Fort York Boulevard'],
+        [-340, 200, 'Bremner Boulevard'],
+        [-90, 120, 'Bremner Boulevard'],
+        [190, 40, 'Front Street'],
+        [430, -30, 'Harbour Street'],
+        [330, 190, 'Harbour Street'],
+        [-100, 240, 'Bremner Boulevard'],
+      ],
+    },
+    {
+      name: '72 PAPE',
+      color: '#dc2626',
+      anchors: [
+        [520, -280, 'Yonge Street'],
+        [480, 40, 'York Street'],
+        [580, 200, 'Queens Quay'],
+        [250, 160, 'Harbour Street'],
+        [190, -140, 'Front Street'],
+        [360, -340, 'King Street'],
+      ],
+    },
+  ];
+
+  const busRoutes: TtcRoute[] = busRouteDefs.map((def) => {
+    const waypoints = def.anchors.map(([hx, hz, roadHint]) => pickNearestPointOnRoad(hx, hz, roadHint));
+    const sampled = buildSmoothClosedLoop(waypoints, 0.62, 16);
+    return {
+      name: def.name,
+      color: def.color,
+      points: sampled.points,
+      cumLen: sampled.cumLen,
+      totalLen: sampled.totalLen,
+    };
+  });
+
   // ── Potholes & Construction Zones (cleared away from intersections) ──
   const potholes: PotholeSpot[] = [];
   const constructionZones: ConstructionZone[] = [];
@@ -1091,6 +1179,7 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     highwaySigns,
     gardinerLights,
     ttcRoutes,
+    busRoutes,
     spawn,
   };
 }

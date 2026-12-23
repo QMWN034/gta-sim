@@ -3,6 +3,7 @@ import type { BakedBuilding, BakedRoad, RoadCorridor } from '@/sim/mapLoader';
 import { getDirectionSignal, signalHex } from '@/sim/trafficSignals';
 import {
   distToSegmentSq,
+  isSafeSidewalkPoint,
   type BoundaryLock,
   type ConstructionZone,
   type GardinerLight,
@@ -16,6 +17,7 @@ import {
   type WallSegment,
 } from '@/sim/roadNetwork';
 import { LANDMARK_FOOTPRINTS } from '@/scene/torontoDistrict';
+import { TORONTO_STOREFRONTS } from '@/sim/storefronts';
 
 function configureTex(tex: THREE.CanvasTexture, maxAnisotropy: number, repeat = false) {
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -612,6 +614,7 @@ export function buildCityMeshes(params: {
   const gantrySteelMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.72, roughness: 0.34 });
   const lampGlow = new THREE.MeshBasicMaterial({ color: '#fef3c7' });
   const curbMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.78 });
+  const sidewalkSlabMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.88 });
   const wallMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78 });
 
   // ── 1. Ground Roads & Elevated Gardiner Decks ──
@@ -668,10 +671,21 @@ export function buildCityMeshes(params: {
               for (const side of [-1, 1] as const) {
                 const cx = mx + ux * side * (halfW + 0.22);
                 const cz = mz + uz * side * (halfW + 0.22);
-                const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, segLen + 0.06), curbMat);
+                const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, segLen + 0.08), curbMat);
                 curb.position.set(cx, 0.58, cz);
                 curb.rotation.y = yaw;
                 group.add(curb);
+
+                // Dedicated raised concrete sidewalk slab on BOTH sides of every non-ramp/non-highway road
+                const swX = mx + ux * side * (halfW + 1.8);
+                const swZ = mz + uz * side * (halfW + 1.8);
+                const swSlab = new THREE.Mesh(
+                  new THREE.BoxGeometry(2.85, 0.18, segLen + 0.14),
+                  sidewalkSlabMat
+                );
+                swSlab.position.set(swX, 0.56, swZ);
+                swSlab.rotation.y = yaw;
+                group.add(swSlab);
               }
             }
           }
@@ -845,21 +859,22 @@ export function buildCityMeshes(params: {
   const signalRigs: SignalHeadRig[] = [];
 
   for (const node of params.intersections) {
-    const capSize = node.boxHalfW * 2.08;
+    const capSize = node.boxHalfW * 2.18;
     const cap = new THREE.Mesh(
       new THREE.PlaneGeometry(capSize, capSize).rotateX(-Math.PI / 2),
       node.isStopSign ? boxMatStop : boxMatSignal
     );
-    cap.position.set(node.x, node.y + 0.055, node.z);
+    cap.position.set(node.x, node.y + 0.08, node.z);
     group.add(cap);
 
     if (node.isStopSign) {
-      // Crisp octagonal red STOP signs on diagonally opposite corners
+      // Crisp octagonal red STOP signs on the Canadian LHD RIGHT curb for approaching drivers!
       for (const ap of node.approaches.slice(0, 4)) {
-        const px = -ap.dz;
-        const pz = ap.dx;
-        const sx = node.x + ap.dx * (node.boxHalfW + 1.8) + px * (ap.halfW + 1.4);
-        const sz = node.z + ap.dz * (node.boxHalfW + 1.8) + pz * (ap.halfW + 1.4);
+        // Approaching driver moves IN along (-ap.dx, -ap.dz); their RIGHT side is (+ap.dz, -ap.dx)!
+        const rx = ap.dz;
+        const rz = -ap.dx;
+        const sx = node.x + ap.dx * (node.boxHalfW + 1.8) + rx * (ap.halfW + 1.7);
+        const sz = node.z + ap.dz * (node.boxHalfW + 1.8) + rz * (ap.halfW + 1.7);
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 3.2, 6), poleMat);
         post.position.set(sx, 2.2, sz);
         const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), stopSignMat);
@@ -870,39 +885,40 @@ export function buildCityMeshes(params: {
       continue;
     }
 
-    // Signalized 4-phase intersection: dedicated left-turn pockets + overhead mast arm signals + ped heads!
+    // Canadian LHD 4-phase signalized intersection: poles on RIGHT curb, left-turn pocket right of yellow centerline!
     for (const ap of node.approaches) {
-      const px = -ap.dz; // Right-hand normal looking OUT from intersection
-      const pz = ap.dx;
+      // Approaching driver moves IN along (-ap.dx, -ap.dz); RIGHT curb = (ap.dz, -ap.dx)!
+      const rx = ap.dz;
+      const rz = -ap.dx;
       const yawOut = Math.atan2(ap.dx, ap.dz);
 
-      // 1) Dedicated Left-Turn Lane Pocket painted on approach just behind crosswalk
-      const ltDist = node.boxHalfW + 7.2;
-      const ltX = node.x + ap.dx * ltDist + px * 1.45;
-      const ltZ = node.z + ap.dz * ltDist + pz * 1.45;
+      // 1) Dedicated Left-Turn Lane Pocket painted just right of the yellow centerline
+      const ltDist = node.boxHalfW + 7.4;
+      const ltX = node.x + ap.dx * ltDist + rx * 1.45;
+      const ltZ = node.z + ap.dz * ltDist + rz * 1.45;
       const ltDecal = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 10.2).rotateX(-Math.PI / 2), leftArrowMat);
-      ltDecal.position.set(ltX, node.y + 0.048, ltZ);
+      ltDecal.position.set(ltX, node.y + 0.052, ltZ);
       ltDecal.rotation.y = yawOut;
       group.add(ltDecal);
 
-      // 2) Corner Mast Pole & Overhead Cantilever Arm spanning over approach lanes
-      const cornerX = node.x + ap.dx * (node.boxHalfW + 1.6) + px * (ap.halfW + 1.5);
-      const cornerZ = node.z + ap.dz * (node.boxHalfW + 1.6) + pz * (ap.halfW + 1.5);
+      // 2) Corner Mast Pole on the RIGHT curb & Cantilever Arm reaching LEFT over driver's lanes
+      const cornerX = node.x + ap.dx * (node.boxHalfW + 1.8) + rx * (ap.halfW + 1.8);
+      const cornerZ = node.z + ap.dz * (node.boxHalfW + 1.8) + rz * (ap.halfW + 1.8);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 6.4, 8), poleMat);
       pole.position.set(cornerX, 3.8, cornerZ);
       group.add(pole);
 
       const armLen = Math.min(9.5, ap.halfW + 3.2);
-      const armMidX = cornerX - px * (armLen * 0.5);
-      const armMidZ = cornerZ - pz * (armLen * 0.5);
+      const armMidX = cornerX - rx * (armLen * 0.5);
+      const armMidZ = cornerZ - rz * (armLen * 0.5);
       const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.22, 0.22), poleMat);
       arm.position.set(armMidX, 6.65, armMidZ);
       arm.rotation.y = yawOut;
       group.add(arm);
 
       // 3) 3-Lens R/Y/G Signal Housing facing oncoming drivers
-      const headX = cornerX - px * (armLen * 0.72);
-      const headZ = cornerZ - pz * (armLen * 0.72);
+      const headX = cornerX - rx * (armLen * 0.68);
+      const headZ = cornerZ - rz * (armLen * 0.68);
       const housing = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.95, 0.48), poleMat);
       housing.position.set(headX, 6.1, headZ);
       housing.rotation.y = yawOut;
@@ -928,9 +944,9 @@ export function buildCityMeshes(params: {
       greenBulb.rotation.y = yawOut;
       group.add(redBulb, yellowBulb, greenBulb);
 
-      // 4) Dedicated Left-Turn Arrow Signal Box + Overhead "LEFT TURN ONLY" Sign
-      const ltBoxX = headX - px * 0.85;
-      const ltBoxZ = headZ - pz * 0.85;
+      // 4) Dedicated Left-Turn Arrow Signal Box + Overhead "LEFT TURN ONLY" Sign (to the LEFT of through head)
+      const ltBoxX = headX - rx * 0.88;
+      const ltBoxZ = headZ - rz * 0.88;
       const ltBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.44), poleMat);
       ltBox.position.set(ltBoxX, 5.65, ltBoxZ);
       ltBox.rotation.y = yawOut;
@@ -1262,6 +1278,61 @@ export function buildCityMeshes(params: {
     group.add(zone);
   }
 
+  // ── 7b. Interactive Ground-Floor Toronto Storefronts (Walmart, IKEA, Tim Hortons, Osmow's, etc.) ──
+  const storeWinMat = new THREE.MeshStandardMaterial({
+    color: '#0f172a',
+    emissive: '#fef3c7',
+    emissiveIntensity: 0.65,
+    roughness: 0.18,
+    metalness: 0.6,
+  });
+  for (const st of TORONTO_STOREFRONTS) {
+    const sg = new THREE.Group();
+    sg.position.set(st.x, 0.56, st.z);
+    sg.rotation.y = st.yaw;
+    const baseWall = new THREE.Mesh(
+      new THREE.BoxGeometry(12.4, 5.4, 6.2),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.65 })
+    );
+    baseWall.position.y = 2.7;
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(12.8, 1.1, 2.2),
+      new THREE.MeshStandardMaterial({ color: st.color, roughness: 0.42 })
+    );
+    awning.position.set(0, 4.1, 3.6);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.7, 0.25), storeWinMat);
+    glass.position.set(0, 1.65, 3.12);
+    // Crisp glowing brand signboard above entrance
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 96;
+    const sctx = signCanvas.getContext('2d')!;
+    sctx.fillStyle = st.color;
+    sctx.fillRect(0, 0, 512, 96);
+    sctx.strokeStyle = st.accent;
+    sctx.lineWidth = 6;
+    sctx.strokeRect(4, 4, 504, 88);
+    sctx.fillStyle = st.accent;
+    sctx.font = 'bold 46px "Barlow Condensed", system-ui, sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText(st.shortLabel, 256, 50);
+    const sTex = configureTex(new THREE.CanvasTexture(signCanvas), maxAniso);
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.6, 2.15),
+      new THREE.MeshBasicMaterial({ map: sTex, side: THREE.DoubleSide })
+    );
+    board.position.set(0, 5.75, 3.2);
+    // Glowing entry beacon ring on sidewalk so players spot enterable venues instantly
+    const beacon = new THREE.Mesh(
+      new THREE.RingGeometry(1.4, 2.0, 20).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: st.accent, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+    );
+    beacon.position.set(0, 0.14, 5.4);
+    sg.add(baseWall, awning, glass, board, beacon);
+    group.add(sg);
+  }
+
   // ── 8. Multi-part Instanced Boulevard Trees (Atmosphere & Depth) ──
   const treeSpots: Array<[number, number, number]> = [];
   for (let i = 0; i < groundCorridors.length && treeSpots.length < 360; i += 2) {
@@ -1353,22 +1424,46 @@ export function buildCityMeshes(params: {
     '#18181b',
   ];
   const pedColor = new THREE.Color();
-  const pedSeeds = Array.from({ length: PED_COUNT }, (_, i) => {
+  const pedSeeds: Array<{
+    cIdx: number;
+    t: number;
+    dir: 1 | -1;
+    side: 1 | -1;
+    edgeOffset: number;
+    speedMps: number;
+    phase: number;
+  }> = [];
+
+  for (let i = 0; i < walkableCorridors.length * 4 && pedSeeds.length < PED_COUNT; i++) {
     const cIdx = walkableCorridors.length ? i % walkableCorridors.length : 0;
     const c = walkableCorridors[cIdx];
+    if (!c) continue;
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
     const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-    pedColor.set(jacketPalette[i % jacketPalette.length]);
-    pedTorso.setColorAt(i, pedColor);
-    return {
+    const edgeOffset = c.halfW + 1.9 + infillRng(i * 19 + 3) * 1.15;
+    const t = 0.12 + infillRng(i * 19 + 1) * 0.76;
+    const px = c.ax + dx * t + (-dz / len) * side * edgeOffset;
+    const pz = c.az + dz * t + (dx / len) * side * edgeOffset;
+    // Strictly reject any pedestrian spawn inside ANY road lane or intersection box!
+    if (!isSafeSidewalkPoint(px, pz, groundCorridors, params.intersections, 0.7)) continue;
+
+    pedColor.set(jacketPalette[pedSeeds.length % jacketPalette.length]);
+    pedTorso.setColorAt(pedSeeds.length, pedColor);
+    pedSeeds.push({
       cIdx,
-      t: infillRng(i * 19 + 1),
+      t,
       dir: (i % 3 === 0 ? -1 : 1) as 1 | -1,
       side,
-      edgeOffset: (c ? c.halfW : 6) + 2.0 + infillRng(i * 19 + 3) * 1.8,
-      speedMps: 1.25 + infillRng(i * 19 + 5) * 0.9,
+      edgeOffset,
+      speedMps: 1.2 + infillRng(i * 19 + 5) * 0.85,
       phase: infillRng(i * 19 + 7) * Math.PI * 2,
-    };
-  });
+    });
+  }
+  pedTorso.count = pedSeeds.length;
+  pedLegs.count = pedSeeds.length;
+  pedHead.count = pedSeeds.length;
   if (pedTorso.instanceColor) pedTorso.instanceColor.needsUpdate = true;
   group.add(pedTorso, pedLegs, pedHead);
 
@@ -1393,18 +1488,19 @@ export function buildCityMeshes(params: {
         s.pedStop.color.set(!st.pedWalk && (!st.pedFlash || flashOn) ? signalHex('red') : '#2b1010');
       }
 
-      // Update instanced sidewalk pedestrians (stop cleanly at red crosswalk signals!)
-      for (let i = 0; i < PED_COUNT; i++) {
+      // Update instanced sidewalk pedestrians (stop cleanly at red crosswalk signals & stay off cross-streets!)
+      for (let i = 0; i < pedSeeds.length; i++) {
         const p = pedSeeds[i];
         const c = walkableCorridors[p.cIdx];
         if (!c) continue;
         const dx = c.bx - c.ax;
         const dz = c.bz - c.az;
         const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len;
+        const nz = dx / len;
         const axis = Math.abs(dz) >= Math.abs(dx) ? 'NS' : 'EW';
 
         let walking = true;
-        // Stop at curb if near intersection and pedestrian light is DON'T WALK
         if (p.t > 0.88 && p.dir > 0 && c.endIntersection !== undefined) {
           const st = getDirectionSignal(c.endIntersection, elapsed, axis);
           if (!st.isStopSign && !st.pedWalk) walking = false;
@@ -1414,18 +1510,16 @@ export function buildCityMeshes(params: {
         }
 
         if (walking) {
-          p.t += ((p.speedMps * stepDt) / len) * p.dir;
-          if (p.t >= 0.96) {
-            p.t = 0.96;
-            p.dir = -1;
-          } else if (p.t <= 0.04) {
-            p.t = 0.04;
-            p.dir = 1;
+          const nextT = p.t + ((p.speedMps * stepDt) / len) * p.dir;
+          const nextX = c.ax + dx * nextT + nx * p.side * p.edgeOffset;
+          const nextZ = c.az + dz * nextT + nz * p.side * p.edgeOffset;
+          if (nextT >= 0.94 || nextT <= 0.06 || !isSafeSidewalkPoint(nextX, nextZ, groundCorridors, params.intersections, 0.55)) {
+            p.dir = p.dir > 0 ? -1 : 1;
+          } else {
+            p.t = nextT;
           }
         }
 
-        const nx = -dz / len;
-        const nz = dx / len;
         const x = c.ax + dx * p.t + nx * p.side * p.edgeOffset;
         const z = c.az + dz * p.t + nz * p.side * p.edgeOffset;
         const yaw = Math.atan2(dx * p.dir, dz * p.dir);
@@ -1434,15 +1528,15 @@ export function buildCityMeshes(params: {
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(1, 1, 1);
 
-        dummy.position.set(x, 0.82 + bob * 0.3, z);
+        dummy.position.set(x, 0.84 + bob * 0.3, z);
         dummy.updateMatrix();
         pedLegs.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, 1.56 + bob, z);
+        dummy.position.set(x, 1.58 + bob, z);
         dummy.updateMatrix();
         pedTorso.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, 2.22 + bob, z);
+        dummy.position.set(x, 2.24 + bob, z);
         dummy.updateMatrix();
         pedHead.setMatrixAt(i, dummy.matrix);
       }

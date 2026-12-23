@@ -12,6 +12,7 @@ import {
   type RoadCorridor,
 } from '@/sim/mapLoader';
 import {
+  isSafeSidewalkPoint,
   sampleTtcRoute,
   sanitizeRoadNetwork,
   type IntersectionNode,
@@ -21,9 +22,22 @@ import { buildCityMeshes, type CrowdTrafficRig } from '@/scene/cityBuilder';
 import { buildTorontoDistrict } from '@/scene/torontoDistrict';
 import { createSkyAtmosphere, getSunDirection } from '@/scene/skyAtmosphere';
 import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
-import { buildDetailedVehicle, type VehicleRig } from '@/scene/vehiclesMesh';
+import {
+  buildDetailedVehicle,
+  buildGoTrain,
+  buildTtcBus,
+  buildTtcStreetcar,
+  type VehicleRig,
+} from '@/scene/vehiclesMesh';
 import { buildArticulatedHuman, type ArticulatedHuman, type CombatMove } from '@/scene/characterMesh';
-import { PLAYER_VEHICLES, type VehicleId } from '@/sim/vehicles';
+import { PLAYER_VEHICLES, VEHICLE_ORDER, type VehicleId } from '@/sim/vehicles';
+import {
+  TORONTO_STOREFRONTS,
+  pickGigForStore,
+  type ActiveGig,
+  type StoreItem,
+  type TorontoStorefront,
+} from '@/sim/storefronts';
 import {
   SimControlsHud,
   type ApproachingSignalInfo,
@@ -65,6 +79,7 @@ interface TrafficActor {
   rig: VehicleRig;
   corridor: RoadCorridor;
   t: number;
+  dir: 1 | -1;
   speed: number;
   maxSpeed: number;
   laneOff: number;
@@ -74,11 +89,22 @@ interface TrafficActor {
 interface TtcActor {
   rig: VehicleRig;
   route: TtcRoute;
+  kind: 'streetcar' | 'bus';
   dist: number;
   speed: number;
   maxSpeed: number;
   stopTimer: number;
   nextStopDist: number;
+}
+
+interface GoTrainActor {
+  rig: VehicleRig;
+  x: number;
+  z: number;
+  dir: 1 | -1;
+  speed: number;
+  stopTimer: number;
+  stoppedAtUnion: boolean;
 }
 
 function filterBuildingsClearOfHighways(buildings: BakedBuilding[], corridors: RoadCorridor[]) {
@@ -128,11 +154,17 @@ export default function Home() {
   const [mode, setMode] = useState<'driving' | 'foot' | 'ttc'>('driving');
   const [life, setLife] = useState(100);
   const [respect, setRespect] = useState(50);
+  const [cash, setCash] = useState(250);
   const [demerits, setDemerits] = useState(0);
   const [impoundSec, setImpoundSec] = useState(0);
   const [streak, setStreak] = useState(0);
 
   const [activeNpc, setActiveNpc] = useState<TorontoNpcProfile | null>(null);
+  const [openStore, setOpenStore] = useState<TorontoStorefront | null>(null);
+  const [nearbyStore, setNearbyStore] = useState<TorontoStorefront | null>(null);
+  const [activeGig, setActiveGig] = useState<ActiveGig | null>(null);
+  const [gigDistM, setGigDistM] = useState<number | null>(null);
+  const [waypoint, setWaypoint] = useState<{ x: number; z: number; label: string } | null>(null);
   const [subtitle, setSubtitle] = useState<{ speaker: string; text: string } | null>(null);
   const [toast, setToast] = useState<{
     title: string;
@@ -163,6 +195,12 @@ export default function Home() {
   const camIdxRef = useRef<number>(camIdx);
   const modeRef = useRef<'driving' | 'foot' | 'ttc'>(mode);
   const activeNpcRef = useRef<TorontoNpcProfile | null>(activeNpc);
+  const openStoreRef = useRef<TorontoStorefront | null>(openStore);
+  const nearbyStoreRef = useRef<TorontoStorefront | null>(nearbyStore);
+  const activeGigRef = useRef<ActiveGig | null>(activeGig);
+  const waypointRef = useRef<{ x: number; z: number; label: string } | null>(waypoint);
+  const boostTimerRef = useRef<number>(0);
+  const gigSeedRef = useRef<number>(1);
   const impoundRef = useRef<number>(impoundSec);
   const voiceRef = useRef<string>(selectedVoiceId);
   const minimapVisibleRef = useRef<boolean>(showMinimap);
@@ -190,6 +228,18 @@ export default function Home() {
   useEffect(() => {
     activeNpcRef.current = activeNpc;
   }, [activeNpc]);
+  useEffect(() => {
+    openStoreRef.current = openStore;
+  }, [openStore]);
+  useEffect(() => {
+    nearbyStoreRef.current = nearbyStore;
+  }, [nearbyStore]);
+  useEffect(() => {
+    activeGigRef.current = activeGig;
+  }, [activeGig]);
+  useEffect(() => {
+    waypointRef.current = waypoint;
+  }, [waypoint]);
   useEffect(() => {
     impoundRef.current = impoundSec;
   }, [impoundSec]);
@@ -247,6 +297,42 @@ export default function Home() {
       void playTorontoVoice(opt.reply, voiceRef.current);
     },
     [addDemerits, showSubtitle]
+  );
+
+  const buyStoreItem = useCallback(
+    (item: StoreItem) => {
+      if (cash < item.price) {
+        showToast('NOT ENOUGH CAD', `Need $${item.price} — complete a delivery gig`, 'warn');
+        return;
+      }
+      setCash((prev) => prev - item.price);
+      if (item.lifeDelta) {
+        setLife((prev) => Math.max(0, Math.min(100, prev + item.lifeDelta!)));
+      }
+      if (item.respectDelta) {
+        setRespect((prev) => Math.max(0, Math.min(100, prev + item.respectDelta!)));
+      }
+      if (item.demeritDelta) {
+        addDemerits(item.demeritDelta, item.name);
+      }
+      if (item.boostSec) {
+        boostTimerRef.current = Math.max(boostTimerRef.current, item.boostSec);
+      }
+      showToast(`BOUGHT ${item.name.toUpperCase()}`, `-$${item.price} CAD${item.boostSec ? ` · ${item.boostSec}s boost` : ''}`, 'good');
+    },
+    [addDemerits, cash, showToast]
+  );
+
+  const acceptGig = useCallback(
+    (store: TorontoStorefront) => {
+      const gig = pickGigForStore(store, gigSeedRef.current++);
+      if (!gig) return;
+      setActiveGig(gig);
+      setWaypoint(null);
+      setOpenStore(null);
+      showToast(`GIG ACCEPTED · +$${gig.payout}`, `Follow gold beacon to ${gig.targetName}`, 'good');
+    },
+    [showToast]
   );
 
   const applyChoiceRef = useRef(applyChoice);
@@ -399,7 +485,48 @@ export default function Home() {
     const peds: PedActor[] = [];
     const traffic: TrafficActor[] = [];
     const ttcActors: TtcActor[] = [];
+    const goTrains: GoTrainActor[] = [];
     let boardedTtc: TtcActor | null = null;
+
+    // 3D GPS Waypoint / Gig Beacon
+    const beaconGroup = new THREE.Group();
+    beaconGroup.visible = false;
+    const beaconBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 2.2, 68, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: '#e5a00d',
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beaconBeam.position.y = 34;
+    const beaconRing = new THREE.Mesh(
+      new THREE.RingGeometry(4.2, 5.5, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    beaconRing.position.y = 0.72;
+    beaconGroup.add(beaconBeam, beaconRing);
+    scene.add(beaconGroup);
+
+    // Two full-length GO Transit Lakeshore trains running on elevated viaduct (z=81.5 EB, z=74.5 WB)
+    const goEast = buildGoTrain('GO LAKESHORE E');
+    goEast.root.position.set(-120, 4.9, 81.5);
+    goEast.root.rotation.y = Math.PI / 2;
+    scene.add(goEast.root);
+    goTrains.push({ rig: goEast, x: -120, z: 81.5, dir: 1, speed: 22, stopTimer: 0, stoppedAtUnion: false });
+
+    const goWest = buildGoTrain('GO LAKESHORE W');
+    goWest.root.position.set(320, 4.9, 74.5);
+    goWest.root.rotation.y = -Math.PI / 2;
+    scene.add(goWest.root);
+    goTrains.push({ rig: goWest, x: 320, z: 74.5, dir: -1, speed: 22, stopTimer: 0, stoppedAtUnion: false });
 
     let carX = -17;
     let carZ = 158;
@@ -464,27 +591,30 @@ export default function Home() {
         crowdRig = city.crowdRig;
         scene.add(city.group);
 
-        // Spawn 200 interactive articulated Torontomans strictly along sidewalks
+        // Spawn 200 interactive articulated Torontomans strictly on verified raised sidewalks
         const jackets = ['#dc2626', '#059669', '#d97706', '#7c3aed', '#0284c7', '#18181b', '#e11d48', '#0f766e'];
         const hats = ['#111827', '#dc2626', '#1d4ed8', '#f59e0b', null, null];
-        const walkable = groundCorridors.filter((c) => Math.hypot(c.bx - c.ax, c.bz - c.az) > 10);
+        const walkable = groundCorridors.filter((c) => Math.hypot(c.bx - c.ax, c.bz - c.az) > 14);
 
-        for (let i = 0; peds.length < 200 && walkable.length > 0; i++) {
+        const maxPedTries = walkable.length * 6;
+        for (let i = 0; peds.length < 200 && i < maxPedTries && walkable.length > 0; i++) {
           const c = walkable[(i * 3) % walkable.length];
-          const tPos = ((i * 0.31) % 0.84) + 0.08;
+          const tPos = ((i * 0.27 + 0.11) % 0.72) + 0.14;
           const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-          const edgeOffset = c.halfW + 2.2 + (i % 3) * 0.55;
+          const edgeOffset = c.halfW + 1.45 + (i % 2) * 0.75;
           const dx = c.bx - c.ax;
           const dz = c.bz - c.az;
           const len = Math.hypot(dx, dz) || 1;
           const px = c.ax + dx * tPos + (-dz / len) * side * edgeOffset;
           const pz = c.az + dz * tPos + (dx / len) * side * edgeOffset;
+          if (!isSafeSidewalkPoint(px, pz, groundCorridors, intersections, 0.7)) continue;
+
           const human = buildArticulatedHuman({
             jacketColor: jackets[peds.length % jackets.length],
             pantsColor: peds.length % 3 === 0 ? '#334155' : '#18181b',
             hatColor: hats[peds.length % hats.length],
           });
-          human.root.position.set(px, 0.44, pz);
+          human.root.position.set(px, 0.56, pz);
           scene.add(human.root);
           peds.push({
             id: peds.length + 1,
@@ -496,7 +626,7 @@ export default function Home() {
             edgeOffset,
             x: px,
             z: pz,
-            y: 0.44,
+            y: 0.56,
             yaw: Math.atan2(dx, dz),
             walkSpeed: peds.length % 6 === 0 ? 0 : 1.35 + (i % 4) * 0.25,
             profile: createTorontoNpcProfile(peds.length + 1, c.name || 'Downtown Toronto'),
@@ -507,51 +637,87 @@ export default function Home() {
           });
         }
 
-        // Spawn 9 smooth articulated TTC Flexity streetcars across continuous closed-loop routes!
+        // Spawn 15 smooth articulated TTC Flexity streetcars across continuous closed-loop routes!
         for (const route of ttcRoutes) {
-          const perRoute = 3;
+          const perRoute = 5;
+          const label = route.name.replace(/^TTC\s+/i, '').toUpperCase().slice(0, 14);
           for (let k = 0; k < perRoute; k++) {
-            const rig = buildDetailedVehicle(PLAYER_VEHICLES.sedan, true);
+            const rig = buildTtcStreetcar(label);
             scene.add(rig.root);
             const startDist = (route.totalLen / perRoute) * k;
             ttcActors.push({
               rig,
               route,
+              kind: 'streetcar',
               dist: startDist,
-              speed: 9.5,
-              maxSpeed: 10.5,
+              speed: 9.2,
+              maxSpeed: 10.6,
               stopTimer: 0,
-              nextStopDist: startDist + 180,
+              nextStopDist: startDist + 185,
             });
           }
         }
 
-        // Spawn 115 detailed NPC cars following connected road lanes & obeying red lights
-        const npcSpecs = [PLAYER_VEHICLES.sedan, PLAYER_VEHICLES.suv, PLAYER_VEHICLES.coupe, PLAYER_VEHICLES.van];
-        const npcColors = ['#e5e7eb', '#334155', '#181c24', '#2563eb', '#b91c1c', '#d97706', '#64748b', '#047857'];
+        // Spawn 15 iconic red/white TTC Nova Bus LFS city buses across bus loops!
+        for (const route of clean.busRoutes) {
+          const perRoute = 5;
+          const label = route.name.toUpperCase().slice(0, 14);
+          for (let k = 0; k < perRoute; k++) {
+            const rig = buildTtcBus(label);
+            scene.add(rig.root);
+            const startDist = (route.totalLen / perRoute) * k + 35;
+            ttcActors.push({
+              rig,
+              route,
+              kind: 'bus',
+              dist: startDist % route.totalLen,
+              speed: 10.4,
+              maxSpeed: 12.2,
+              stopTimer: 0,
+              nextStopDist: startDist + 165,
+            });
+          }
+        }
+
+        // Spawn 220 detailed Toronto traffic vehicles (all 8 models including Beck Taxis!) flowing LHD bidirectionally
+        const npcIds: VehicleId[] = [
+          ...VEHICLE_ORDER,
+          'taxi',
+          'taxi',
+          'rav4',
+          'civic',
+          'sedan',
+          'van',
+          'suv',
+        ];
+        const npcColors = ['#e5e7eb', '#334155', '#181c24', '#2563eb', '#b91c1c', '#d97706', '#64748b', '#047857', '#0f172a', '#cbd5e1'];
         const highwaySegs = corridors.filter((c) => c.isElevated && Math.hypot(c.bx - c.ax, c.bz - c.az) > 8);
         const citySegs = groundCorridors.filter((c) => Math.hypot(c.bx - c.ax, c.bz - c.az) > 12);
 
         const spawnTrafficOn = (pool: RoadCorridor[], count: number, isHighway: boolean) => {
           for (let i = 0; i < count && pool.length > 0; i++) {
             const c = pool[(i * 7) % pool.length];
-            const spec = npcSpecs[(traffic.length + i) % npcSpecs.length];
-            const rig = buildDetailedVehicle(spec, false, npcColors[(traffic.length + i) % npcColors.length]);
+            const vid = npcIds[(traffic.length + i) % npcIds.length];
+            const spec = PLAYER_VEHICLES[vid];
+            const paint = vid === 'taxi' ? undefined : npcColors[(traffic.length + i) % npcColors.length];
+            const rig = buildDetailedVehicle(spec, false, paint);
             scene.add(rig.root);
+            const dir: 1 | -1 = isHighway || c.oneway ? 1 : i % 2 === 0 ? 1 : -1;
             const laneOff = isHighway ? ((i % 3) - 1) * 3.2 : c.oneway ? 0 : c.halfW * 0.42;
             traffic.push({
               rig,
               corridor: c,
               t: ((i * 0.37) % 0.85) + 0.05,
+              dir,
               speed: isHighway ? 22 : 10,
-              maxSpeed: isHighway ? 26 + (i % 4) * 2.5 : 11.5 + (i % 4) * 1.4,
+              maxSpeed: isHighway ? 26 + (i % 4) * 2.5 : 11.2 + (i % 4) * 1.4,
               laneOff,
               isHighway,
             });
           }
         };
-        spawnTrafficOn(highwaySegs, 35, true);
-        spawnTrafficOn(citySegs, 80, false);
+        spawnTrafficOn(highwaySegs, 60, true);
+        spawnTrafficOn(citySegs, 160, false);
 
         if (!isSoftwareGl) {
           renderer.compile(scene, camera);
@@ -575,6 +741,7 @@ export default function Home() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setActiveNpc(null);
+        setOpenStore(null);
         setShowVoiceDrawer(false);
         return;
       }
@@ -714,13 +881,64 @@ export default function Home() {
         }
       }
 
-      // Red moving TTC streetcars
-      ctx.fillStyle = '#da291c';
+      // GO Transit Lakeshore rail viaduct line
+      ctx.strokeStyle = '#006341';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      const railY = cy + (78 - pz) * scale;
+      ctx.moveTo(cx + (-960 - px) * scale, railY);
+      ctx.lineTo(cx + (960 - px) * scale, railY);
+      ctx.stroke();
+
+      // Enterable ground-floor storefronts (Walmart, IKEA, Tim Hortons, etc.)
+      for (const st of TORONTO_STOREFRONTS) {
+        const sx = cx + (st.x - px) * scale;
+        const sy = cy + (st.z - pz) * scale;
+        if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
+        ctx.fillStyle = st.color;
+        ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(sx - 2.5, sy - 2.5, 5, 5);
+      }
+
+      // Red TTC streetcars & orange-red TTC buses
       for (const tr of ttcActors) {
         const tx = cx + (tr.rig.root.position.x - px) * scale;
         const ty = cy + (tr.rig.root.position.z - pz) * scale;
         if (tx < -6 || tx > w + 6 || ty < -6 || ty > h + 6) continue;
-        ctx.fillRect(tx - 2.5, ty - 2.5, 5, 5);
+        ctx.fillStyle = tr.kind === 'streetcar' ? '#da291c' : '#fb923c';
+        ctx.fillRect(tx - 2.2, ty - 2.2, 4.4, 4.4);
+      }
+
+      // Active GO Trains
+      ctx.fillStyle = '#78be20';
+      for (const gt of goTrains) {
+        const gx = cx + (gt.x - px) * scale;
+        const gy = cy + (gt.z - pz) * scale;
+        if (gx < -24 || gx > w + 24 || gy < -10 || gy > h + 10) continue;
+        ctx.fillRect(gx - 9, gy - 2, 18, 4);
+      }
+
+      // Active Gig or GPS Waypoint route line + golden target beacon
+      const gpsTarget = activeGigRef.current
+        ? { x: activeGigRef.current.targetX, z: activeGigRef.current.targetZ }
+        : waypointRef.current;
+      if (gpsTarget) {
+        const gx = Math.max(8, Math.min(w - 8, cx + (gpsTarget.x - px) * scale));
+        const gy = Math.max(8, Math.min(h - 8, cy + (gpsTarget.z - pz) * scale));
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(gx, gy, 4, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Player heading arrow
@@ -765,6 +983,7 @@ export default function Home() {
 
       if (speedTicketCooldown > 0) speedTicketCooldown -= dt;
       if (ambientVoiceCooldown > 0) ambientVoiceCooldown -= dt;
+      if (boostTimerRef.current > 0) boostTimerRef.current = Math.max(0, boostTimerRef.current - dt);
 
       // Force player out of car if impounded
       if (impoundRef.current > 0 && modeRef.current === 'driving') {
@@ -800,7 +1019,27 @@ export default function Home() {
       // Update live traffic signals + 900 signal-obeying instanced sidewalk pedestrians!
       crowdRig?.update(elapsedSec, dt);
 
-      // ── Update Continuous TTC Streetcars (smooth closed-loop paths + signal stops!) ──
+      // ── Update GO Transit Trains on elevated Lakeshore Rail Corridor (brief stop at Union x=100) ──
+      for (const gt of goTrains) {
+        if (gt.stopTimer > 0) {
+          gt.stopTimer -= dt;
+          gt.speed = THREE.MathUtils.damp(gt.speed, 0, 4.0, dt);
+        } else {
+          const distUnion = Math.abs(gt.x - 100);
+          if (distUnion < 12 && !gt.stoppedAtUnion) {
+            gt.stoppedAtUnion = true;
+            gt.stopTimer = 4.5;
+          }
+          if (distUnion > 120) gt.stoppedAtUnion = false;
+          gt.speed = THREE.MathUtils.damp(gt.speed, 24, 1.4, dt);
+        }
+        gt.x += gt.dir * gt.speed * dt;
+        if (gt.dir === 1 && gt.x > 960) gt.x = -960;
+        if (gt.dir === -1 && gt.x < -960) gt.x = 960;
+        gt.rig.root.position.set(gt.x, 4.9, gt.z);
+      }
+
+      // ── Update Continuous TTC Streetcars & Buses (smooth closed-loop paths + signal stops!) ──
       for (const tr of ttcActors) {
         const ahead = sampleTtcRoute(tr.route, tr.dist + 18);
         const curr = sampleTtcRoute(tr.route, tr.dist);
@@ -820,7 +1059,7 @@ export default function Home() {
           }
         }
 
-        // Gentle brief stop at streetcar stop intervals
+        // Gentle brief stop at streetcar/bus stop intervals
         if (tr.stopTimer > 0) {
           tr.stopTimer -= dt;
           mustStop = true;
@@ -836,9 +1075,10 @@ export default function Home() {
         const pose = sampleTtcRoute(tr.route, tr.dist);
         tr.rig.root.position.set(pose.x, pose.y + 0.04, pose.z);
         tr.rig.root.rotation.y = pose.yaw;
+        if (tr.kind === 'bus') tr.rig.spinWheels(tr.speed * dt);
       }
 
-      // ── Update NPC Traffic Cars (chaining segments + stopping at red lights!) ──
+      // ── Update NPC Traffic Cars (bidirectional Canadian LHD lanes + stopping at red lights!) ──
       for (let i = 0; i < traffic.length; i++) {
         const tr = traffic[i];
         const c = tr.corridor;
@@ -849,34 +1089,41 @@ export default function Home() {
 
         let targetSpeed = tr.maxSpeed;
 
-        // Check signal at end of ground segment
-        if (!tr.isHighway && c.endIntersection !== undefined && tr.t > 0.55 && tr.t < 0.94) {
-          const st = getDirectionSignal(c.endIntersection, elapsedSec, axis);
-          if (st.isStopSign) {
-            if (tr.t > 0.72 && tr.t < 0.85) targetSpeed = 1.6;
-          } else if (st.through !== 'green') {
-            targetSpeed = 0;
+        // Check signal at approaching end of ground segment
+        if (!tr.isHighway) {
+          if (tr.dir === 1 && c.endIntersection !== undefined && tr.t > 0.55 && tr.t < 0.94) {
+            const st = getDirectionSignal(c.endIntersection, elapsedSec, axis);
+            if (st.isStopSign) {
+              if (tr.t > 0.72 && tr.t < 0.85) targetSpeed = 1.6;
+            } else if (st.through !== 'green') {
+              targetSpeed = 0;
+            }
+          } else if (tr.dir === -1 && c.startIntersection !== undefined && tr.t < 0.45 && tr.t > 0.06) {
+            const st = getDirectionSignal(c.startIntersection, elapsedSec, axis);
+            if (st.isStopSign) {
+              if (tr.t < 0.28 && tr.t > 0.15) targetSpeed = 1.6;
+            } else if (st.through !== 'green') {
+              targetSpeed = 0;
+            }
           }
         }
 
         // Simple lane headway check so cars don't stack inside the car directly ahead
-        const tx = c.ax + dx * tr.t + (-dz / segLen) * tr.laneOff;
-        const tz = c.az + dz * tr.t + (dx / segLen) * tr.laneOff;
         for (let j = 0; j < traffic.length; j += 2) {
           if (i === j) continue;
           const other = traffic[j];
-          if (other.corridor.id !== c.id || other.t <= tr.t) continue;
-          if ((other.t - tr.t) * segLen < 11) {
+          if (other.corridor.id !== c.id || other.dir !== tr.dir) continue;
+          const aheadGap = (other.t - tr.t) * tr.dir * segLen;
+          if (aheadGap > 0 && aheadGap < 11) {
             targetSpeed = Math.min(targetSpeed, other.speed * 0.6);
             break;
           }
         }
 
         tr.speed = THREE.MathUtils.damp(tr.speed, targetSpeed, targetSpeed === 0 ? 5.2 : 2.5, dt);
-        tr.t += (tr.speed * dt) / segLen;
+        tr.t += ((tr.speed * dt) / segLen) * tr.dir;
 
-        if (tr.t >= 1) {
-          // Chain cleanly onto connected next road segment if available
+        if (tr.dir === 1 && tr.t >= 1) {
           const nextIds = c.nextIds;
           if (!tr.isHighway && nextIds && nextIds.length > 0) {
             const pickId = nextIds[(i + Math.floor(elapsedSec * 0.2)) % nextIds.length];
@@ -884,6 +1131,7 @@ export default function Home() {
             if (nextSeg) {
               tr.corridor = nextSeg;
               tr.t = 0.02;
+              tr.dir = 1;
               tr.laneOff = nextSeg.oneway ? 0 : nextSeg.halfW * 0.42;
             } else {
               tr.t = 0;
@@ -913,7 +1161,6 @@ export default function Home() {
             if (found) {
               tr.corridor = found;
               tr.t = 0;
-              // Gently tuck cars toward center on tight U-turn curves
               if (found.name === 'Gardiner Turnaround Loop') {
                 tr.laneOff = Math.max(-2.6, Math.min(2.6, tr.laneOff * 0.7));
               }
@@ -923,20 +1170,36 @@ export default function Home() {
           } else {
             tr.t = 0;
           }
+        } else if (tr.dir === -1 && tr.t <= 0) {
+          const prevIds = c.prevIds;
+          if (prevIds && prevIds.length > 0) {
+            const pickId = prevIds[(i + Math.floor(elapsedSec * 0.2)) % prevIds.length];
+            const prevSeg = corridorById.get(pickId);
+            if (prevSeg && !prevSeg.oneway) {
+              tr.corridor = prevSeg;
+              tr.t = 0.98;
+              tr.dir = -1;
+              tr.laneOff = prevSeg.halfW * 0.42;
+            } else {
+              tr.t = 0.98;
+            }
+          } else {
+            tr.t = 0.98;
+          }
         }
 
         const nc = tr.corridor;
         const ndx = nc.bx - nc.ax;
         const ndz = nc.bz - nc.az;
         const nlen = Math.hypot(ndx, ndz) || 1;
-        const px = nc.ax + ndx * tr.t + (-ndz / nlen) * tr.laneOff;
-        const pz = nc.az + ndz * tr.t + (ndx / nlen) * tr.laneOff;
+        // Canadian right-hand side offset flips cleanly when traveling dir === -1!
+        const signedOff = tr.laneOff * tr.dir;
+        const px = nc.ax + ndx * tr.t + (-ndz / nlen) * signedOff;
+        const pz = nc.az + ndz * tr.t + (ndx / nlen) * signedOff;
         const py = nc.yStart + (nc.yEnd - nc.yStart) * tr.t + 0.04;
         tr.rig.root.position.set(px, py, pz);
-        tr.rig.root.rotation.y = Math.atan2(ndx, ndz);
+        tr.rig.root.rotation.y = Math.atan2(ndx * tr.dir, ndz * tr.dir);
         tr.rig.spinWheels(tr.speed * dt);
-        void tx;
-        void tz;
       }
 
       // ── Process Queued Actions ──
@@ -992,6 +1255,11 @@ export default function Home() {
             }
           }
         } else if (act === 'talk') {
+          if (nearbyStoreRef.current && !openStoreRef.current) {
+            setOpenStore(nearbyStoreRef.current);
+            setActiveNpc(null);
+            continue;
+          }
           const px = modeRef.current === 'foot' ? footX : carX;
           const pz = modeRef.current === 'foot' ? footZ : carZ;
           const near = findNearestPed(px, pz, 13);
@@ -1053,11 +1321,12 @@ export default function Home() {
           (keys.has('d') || keys.has('arrowright') ? 1 : 0);
         steerAngle = THREE.MathUtils.damp(steerAngle, steer * 0.42, 10, dt);
 
+        const boostMult = boostTimerRef.current > 0 ? 1.24 : 1.0;
         const slopeAccel = -9.81 * Math.sin(carPitch) * 1.4;
-        const driveForce = accel * (spec.accel * 1.95);
+        const driveForce = accel * (spec.accel * 1.95 * (boostTimerRef.current > 0 ? 1.3 : 1.0));
         speed += (driveForce + slopeAccel) * dt;
         speed *= Math.pow(0.46, dt);
-        const maxMps = spec.maxSpeedKmh / 3.6;
+        const maxMps = (spec.maxSpeedKmh * boostMult) / 3.6;
         speed = Math.max(-16, Math.min(maxMps, speed));
 
         if (Math.abs(speed) > 0.35) {
@@ -1269,13 +1538,15 @@ export default function Home() {
           }
 
           if (walking) {
-            p.t += ((p.walkSpeed * dt) / clen) * p.dir;
-            if (p.t >= 0.95) {
-              p.t = 0.95;
-              p.dir = -1;
-            } else if (p.t <= 0.05) {
-              p.t = 0.05;
-              p.dir = 1;
+            const nextT = Math.max(0.05, Math.min(0.95, p.t + ((p.walkSpeed * dt) / clen) * p.dir));
+            const nx = c.ax + cdx * nextT + (-cdz / clen) * p.side * p.edgeOffset;
+            const nz = c.az + cdz * nextT + (cdx / clen) * p.side * p.edgeOffset;
+            if (!isSafeSidewalkPoint(nx, nz, groundCorridors, intersections, 0.65)) {
+              p.dir = p.dir === 1 ? -1 : 1;
+            } else {
+              p.t = nextT;
+              if (p.t >= 0.95) p.dir = -1;
+              else if (p.t <= 0.05) p.dir = 1;
             }
           }
           p.x = c.ax + cdx * p.t + (-cdz / clen) * p.side * p.edgeOffset;
@@ -1343,12 +1614,63 @@ export default function Home() {
       sun.position.set(targetX + sunDir.x * 200, Math.max(45, sunDir.y * 220), targetZ + sunDir.z * 200);
       sun.target.position.set(targetX, 0, targetZ);
 
+      // Animate 3D GPS Waypoint / Gig Beacon
+      const beaconTarget = activeGigRef.current
+        ? { x: activeGigRef.current.targetX, z: activeGigRef.current.targetZ }
+        : waypointRef.current;
+      if (beaconTarget) {
+        beaconGroup.visible = true;
+        beaconGroup.position.set(beaconTarget.x, 0, beaconTarget.z);
+        const pulse = 1 + Math.sin(elapsedSec * 4) * 0.14;
+        beaconRing.scale.set(pulse, pulse, 1);
+      } else {
+        beaconGroup.visible = false;
+      }
+
       renderer.render(scene, camera);
 
       hudTimer += dt;
       if (hudTimer >= 0.09) {
         hudTimer = 0;
         drawMinimap(targetX, targetZ, targetYaw, elapsedSec);
+
+        // Nearby enterable ground-floor storefront detection
+        let closestStore: TorontoStorefront | null = null;
+        let closestStoreD = 18;
+        for (const st of TORONTO_STOREFRONTS) {
+          const d = Math.hypot(st.x - targetX, st.z - targetZ);
+          if (d < closestStoreD) {
+            closestStoreD = d;
+            closestStore = st;
+          }
+        }
+        if (closestStore?.id !== nearbyStoreRef.current?.id) {
+          nearbyStoreRef.current = closestStore;
+          setNearbyStore(closestStore);
+        }
+
+        // Delivery gig progress & payout completion
+        const gig = activeGigRef.current;
+        if (gig) {
+          const dGig = Math.hypot(gig.targetX - targetX, gig.targetZ - targetZ);
+          if (dGig < 16) {
+            activeGigRef.current = null;
+            setActiveGig(null);
+            setGigDistM(null);
+            setCash((prev) => prev + gig.payout);
+            setRespect((prev) => Math.min(100, prev + 6));
+            showToastRef.current('GIG COMPLETE', `+$${gig.payout} CAD · +6 Respect`, 'good');
+          } else {
+            setGigDistM(Math.round(dGig));
+          }
+        } else if (waypointRef.current) {
+          if (Math.hypot(waypointRef.current.x - targetX, waypointRef.current.z - targetZ) < 16) {
+            showToastRef.current('ARRIVED', waypointRef.current.label, 'good');
+            waypointRef.current = null;
+            setWaypoint(null);
+          }
+        }
+
         const kmh =
           modeRef.current === 'driving'
             ? Math.abs(speed) * 3.6
@@ -1362,7 +1684,9 @@ export default function Home() {
           approachingSignal,
           gear:
             modeRef.current === 'ttc'
-              ? 'TTC'
+              ? boardedTtc?.kind === 'bus'
+                ? 'BUS'
+                : 'TTC'
               : modeRef.current === 'foot'
                 ? 'FT'
                 : speed < -0.5
@@ -1431,14 +1755,105 @@ export default function Home() {
         minimapRef={minimapRef}
         life={life}
         respect={respect}
+        cash={cash}
         demerits={demerits}
         impoundSec={impoundSec}
         streak={streak}
         mode={mode}
         approachingSignal={hud.approachingSignal}
+        nearbyStore={nearbyStore}
+        onEnterStore={(st) => {
+          setOpenStore(st);
+          setActiveNpc(null);
+        }}
+        activeGig={activeGig}
+        gigDistM={gigDistM}
+        onSetWaypoint={(x, z, label) => {
+          setWaypoint({ x, z, label });
+          showToast('GPS SET', `Follow gold beacon to ${label}`, 'neutral');
+        }}
         toast={toast}
         onToggleVoices={() => setShowVoiceDrawer((v) => !v)}
       />
+
+      {/* Interactive Ground-Floor Storefront Interior Modal */}
+      {openStore && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md border border-zinc-700 bg-[#0e1116] text-zinc-100 shadow-2xl">
+            <div
+              className="flex items-start justify-between border-b border-zinc-800 px-5 py-4"
+              style={{ borderTop: `4px solid ${openStore.color}` }}
+            >
+              <div>
+                <div className="font-display text-2xl font-bold tracking-wide text-white">
+                  {openStore.name}
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-400">
+                  {openStore.street} · {openStore.tagline}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenStore(null)}
+                className="px-2 py-1 font-mono text-xs text-zinc-400 hover:text-white cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
+
+            <div className="p-5">
+              <div className="mb-3 flex items-center justify-between text-xs">
+                <span className="font-mono uppercase tracking-wider text-zinc-400">Menu & Goods</span>
+                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                  Wallet: ${cash} CAD
+                </span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {openStore.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => buyStoreItem(item)}
+                    className="flex items-center justify-between gap-3 border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-500 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <div>
+                      <div className="font-display text-base font-semibold text-zinc-100">
+                        {item.name}
+                      </div>
+                      <div className="text-[11px] text-zinc-400">{item.desc}</div>
+                    </div>
+                    <span className="font-mono text-sm font-bold text-[#e5a00d] tabular-nums shrink-0">
+                      ${item.price}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {openStore.gigLabel && openStore.gigPayout && (
+                <div className="mt-4 border-t border-zinc-800 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => acceptGig(openStore)}
+                    className="flex w-full items-center justify-between bg-[#e5a00d] px-4 py-2.5 text-left text-zinc-950 transition-colors hover:bg-amber-400 cursor-pointer"
+                  >
+                    <div>
+                      <div className="font-display text-base font-bold tracking-wide">
+                        {openStore.gigLabel}
+                      </div>
+                      <div className="text-[11px] font-medium text-zinc-900/80">
+                        Delivery Gig · Follow gold beacon
+                      </div>
+                    </div>
+                    <span className="font-mono text-sm font-bold tabular-nums">
+                      +${openStore.gigPayout}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Voice Pack Drawer (clean matte panel, opened from Shortcuts or V) */}
       {showVoiceDrawer && (
