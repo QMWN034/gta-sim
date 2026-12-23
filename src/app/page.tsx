@@ -22,6 +22,8 @@ import {
   type HeroParkingSpot,
 } from '@/scene/cityBuilder';
 import { buildTorontoDistrict, lakeOntarioShoreZ } from '@/scene/torontoDistrict';
+import { buildGtaHubs, type GtaHubsScene } from '@/scene/gtaHubsBuilder';
+import { GTA_HUB_DESTINATIONS, type GtaHubDestination } from '@/sim/gtaHighways';
 import { buildTrafficCrowd, type TrafficCrowdSystem } from '@/scene/trafficCrowd';
 import { buildStoreInterior, INTERIOR_ORIGIN_Y } from '@/scene/storeInterior';
 import { createSkyAtmosphere, getSunDirection } from '@/scene/skyAtmosphere';
@@ -207,6 +209,7 @@ export default function Home() {
     tone: 'neutral' | 'warn' | 'good';
   } | null>(null);
   const [trafficDensity, setTrafficDensity] = useState<number>(0.6);
+  const [minimapMode, setMinimapMode] = useState<'city' | 'gta'>('city');
   const [contextLost, setContextLost] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -262,6 +265,8 @@ export default function Home() {
   const autoAssignTimerRef = useRef<number>(0);
   const assignDeliveryRef = useRef<() => void>(() => {});
   const boardPersonalCarRef = useRef<() => void>(() => {});
+  const minimapModeRef = useRef<'city' | 'gta'>(minimapMode);
+  const teleportHubRef = useRef<(hub: GtaHubDestination) => void>(() => {});
   const toastTimerRef = useRef<number>(0);
   const subtitleTimerRef = useRef<number>(0);
   const actionQueueRef = useRef<
@@ -271,6 +276,9 @@ export default function Home() {
   useEffect(() => {
     vehicleRef.current = vehicleId;
   }, [vehicleId]);
+  useEffect(() => {
+    minimapModeRef.current = minimapMode;
+  }, [minimapMode]);
   useEffect(() => {
     paintRef.current = paintColor;
   }, [paintColor]);
@@ -541,8 +549,8 @@ export default function Home() {
     const camera = new THREE.PerspectiveCamera(
       62,
       container.clientWidth / Math.max(1, container.clientHeight),
-      0.25,
-      2800
+      0.75,
+      9800
     );
 
     const renderer = new THREE.WebGLRenderer({
@@ -648,6 +656,7 @@ export default function Home() {
     let facadeMats: THREE.MeshStandardMaterial[] = [];
     let crowdRig: CrowdTrafficRig | null = null;
     let trafficCrowd: TrafficCrowdSystem | null = null;
+    let gtaHubs: GtaHubsScene | null = null;
     let assetPack: LoadedAssetPack | null = null;
 
     // Shared glowing gold halo marking Interactive NPCs vs. plain Ambient NPC Bots
@@ -824,6 +833,34 @@ export default function Home() {
     startPoliceChaseRef.current = startPoliceChase;
     clearPoliceChaseRef.current = clearPoliceChase;
 
+    teleportHubRef.current = (hub: GtaHubDestination) => {
+      setOpenStore(null);
+      openStoreRef.current = null;
+      setActiveNpc(null);
+      clearPoliceChase();
+      clearGraceRef.current = 3.0;
+      carX = hub.x;
+      carY = hub.y;
+      carZ = hub.z;
+      carYaw = hub.yaw;
+      carPitch = 0;
+      speed = 0;
+      footX = hub.x;
+      footY = hub.y;
+      footZ = hub.z;
+      footYaw = hub.yaw;
+      carAnchor.position.set(carX, carY, carZ);
+      carAnchor.rotation.set(0, carYaw, 0);
+      carAnchor.visible = true;
+      playerHuman.root.visible = false;
+      boardedTtc = null;
+      modeRef.current = 'driving';
+      setMode('driving');
+      const pc = personalCars.find((c) => c.id === currentVehicleId);
+      if (pc) pc.rig.root.visible = false;
+      showToastRef.current(hub.label.toUpperCase(), `${hub.subtitle} (${hub.distanceLabel})`, 'good');
+    };
+
     loadBakedMap('/maps/downtown-core.json')
       .then((data) => {
         if (disposed) return;
@@ -858,6 +895,10 @@ export default function Home() {
         heroParkingSpots = city.heroParkingSpots ?? [];
         cityDispose = city.dispose;
         scene.add(city.group);
+
+        // Life-sized 1:1 GTA highway ring + Sherway Gardens, Pearson Airport YYZ & Square One hubs!
+        gtaHubs = buildGtaHubs(clean.gtaNetwork);
+        scene.add(gtaHubs.group);
 
         // Spawn the player's 4 personal cars (BMW, Honda, Toyota, Volvo) with glowing gold halos in downtown lots!
         for (let i = 0; i < PERSONAL_CAR_IDS.length; i++) {
@@ -1184,6 +1225,78 @@ export default function Home() {
       const h = canvas.height;
       const cx = w * 0.5;
       const cy = h * 0.5;
+
+      // ── GTA 1:1 Regional Overview Mode (toggle by clicking minimap!) ──
+      if (minimapModeRef.current === 'gta') {
+        ctx.fillStyle = '#0e131b';
+        ctx.fillRect(0, 0, w, h);
+
+        // Fit entire [-25000..+6000] x [-14500..+8200] region
+        const minX = -24500;
+        const maxX = 5500;
+        const minZ = -14800;
+        const maxZ = 8600;
+        const mapX = (wx: number) => ((wx - minX) / (maxX - minX)) * (w - 16) + 8;
+        const mapY = (wz: number) => ((wz - minZ) / (maxZ - minZ)) * (h - 16) + 8;
+
+        // Lake Ontario south polygon
+        ctx.fillStyle = '#0e4f7a';
+        ctx.beginPath();
+        ctx.moveTo(0, mapY(lakeOntarioShoreZ(minX)));
+        for (let sx = minX; sx <= maxX; sx += 2500) {
+          ctx.lineTo(mapX(sx), mapY(lakeOntarioShoreZ(sx)));
+        }
+        ctx.lineTo(w, h + 10);
+        ctx.lineTo(0, h + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // All GTA expressways (401, 427, 403, QEW, DVP, Gardiner) in crisp amber
+        ctx.strokeStyle = '#e5a00d';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < corridors.length; i += 2) {
+          const c = corridors[i];
+          if (!c.isElevated && !c.name.includes('Ring Rd')) continue;
+          ctx.moveTo(mapX(c.ax), mapY(c.az));
+          ctx.lineTo(mapX(c.bx), mapY(c.bz));
+        }
+        ctx.stroke();
+
+        // Key hub dots + crisp labels
+        ctx.font = 'bold 8px sans-serif';
+        ctx.textAlign = 'center';
+        const markers: Array<[string, number, number, string]> = [
+          ['DT', 0, 0, '#38bdf8'],
+          ['SW', -14350, 4140, '#f59e0b'],
+          ['YYZ', -19660, -3670, '#a78bfa'],
+          ['SQ1', -21120, 6170, '#34d399'],
+          ['404', 3380, -12780, '#fb923c'],
+        ];
+        for (const [lbl, mx, mz, col] of markers) {
+          const sx = mapX(mx);
+          const sy = mapY(mz);
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(lbl, sx, sy - 5);
+        }
+
+        // Player live position dot
+        const plX = mapX(px);
+        const plY = mapY(pz);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(plX, plY, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        return;
+      }
+
       const scale = 0.24; // meters -> px
 
       ctx.fillStyle = '#0e131b';
@@ -1483,6 +1596,7 @@ export default function Home() {
         m.emissiveIntensity = THREE.MathUtils.damp(m.emissiveIntensity, targetFacadeGlow, 3.0, dt);
       }
       district.update(tod, elapsedSec);
+      gtaHubs?.update(elapsedSec);
 
       // Animate hovering gold halos above the 4 parked personal cars
       const haloBob = Math.sin(elapsedSec * 3.0) * 0.14;
@@ -1929,14 +2043,19 @@ export default function Home() {
 
             const inParkingLot =
               carY < 2.2 &&
-              heroParkingSpots.some((sp) => Math.hypot(nextX - sp.x, nextZ - sp.z) < 20);
+              (heroParkingSpots.some((sp) => Math.hypot(nextX - sp.x, nextZ - sp.z) < 20) ||
+                GTA_HUB_DESTINATIONS.some(
+                  (h) => h.id !== 'downtown' && h.y < 2.2 && Math.hypot(nextX - h.x, nextZ - h.z) < 620
+                ));
             if (snapped.clamped && !snapped.seg.isRamp && !inParkingLot) {
               nextX = snapped.x;
               nextZ = snapped.z;
               if (Math.abs(speed) > 10) void playTorontoSfx('crash');
               speed *= 0.68;
             }
-            streetName = inParkingLot ? 'Downtown Parking Lot' : snapped.seg.name || 'Downtown Toronto';
+            streetName = inParkingLot && snapped.seg.name.includes('Downtown')
+              ? 'Downtown Parking Lot'
+              : snapped.seg.name || 'Downtown Toronto';
             speedLimit = snapped.seg.isElevated ? 100 : snapped.seg.isRamp ? 60 : 50;
           }
         }
@@ -2438,6 +2557,7 @@ export default function Home() {
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       trafficCrowd?.dispose();
+      gtaHubs?.dispose();
       storeInterior.dispose();
       cityDispose?.();
       carHaloGeo.dispose();
@@ -2535,6 +2655,9 @@ export default function Home() {
         trafficDensity={trafficDensity}
         onChangeTrafficDensity={setTrafficDensity}
         insideStore={Boolean(openStore)}
+        onTeleportHub={(hub) => teleportHubRef.current(hub)}
+        minimapMode={minimapMode}
+        onToggleMinimapMode={() => setMinimapMode((m) => (m === 'city' ? 'gta' : 'city'))}
       />
 
       <CityPhone

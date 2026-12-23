@@ -4,6 +4,7 @@ import { useState, type RefObject } from 'react';
 import { Clock, HelpCircle, MapPin, Package, SlidersHorizontal, Smartphone, X } from 'lucide-react';
 import { type VehicleId } from '@/sim/vehicles';
 import { TORONTO_STOREFRONTS, type ActiveGig, type TorontoStorefront } from '@/sim/storefronts';
+import { GTA_HUB_DESTINATIONS, type GtaHubDestination } from '@/sim/gtaHighways';
 import type { SignalColor } from '@/sim/trafficSignals';
 
 export type { VehicleId };
@@ -57,6 +58,9 @@ interface Props {
   trafficDensity: number;
   onChangeTrafficDensity: (level: number) => void;
   insideStore: boolean;
+  onTeleportHub?: (hub: GtaHubDestination) => void;
+  minimapMode?: 'city' | 'gta';
+  onToggleMinimapMode?: () => void;
 }
 
 const TIME_OPTIONS: Array<{ id: TimeOfDay; label: string; desc: string }> = [
@@ -109,6 +113,9 @@ export function SimControlsHud({
   trafficDensity,
   onChangeTrafficDensity,
   insideStore,
+  onTeleportHub,
+  minimapMode = 'city',
+  onToggleMinimapMode,
 }: Props) {
   const [openMenu, setOpenMenu] = useState<'none' | 'places' | 'time' | 'traffic' | 'shortcuts'>('none');
 
@@ -264,7 +271,35 @@ export function SimControlsHud({
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex max-h-72 flex-col gap-1 overflow-y-auto pr-1">
+              <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                <span>GTA Highways &amp; Hubs (1:1)</span>
+                <span>Drive or Jump</span>
+              </div>
+              <div className="mb-3 flex max-h-52 flex-col gap-1 overflow-y-auto pr-1">
+                {GTA_HUB_DESTINATIONS.map((hub) => (
+                  <button
+                    key={hub.id}
+                    type="button"
+                    onClick={() => {
+                      onTeleportHub?.(hub);
+                      setOpenMenu('none');
+                    }}
+                    className="flex items-center justify-between rounded-lg border border-emerald-500/20 bg-[#11241f] px-3 py-2 text-left text-xs transition-colors hover:border-emerald-400/60 hover:bg-[#17352c] cursor-pointer"
+                  >
+                    <div>
+                      <div className="font-semibold text-zinc-100">{hub.label}</div>
+                      <div className="text-[10px] text-zinc-400">{hub.subtitle}</div>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold text-emerald-400 whitespace-nowrap shrink-0">
+                      {hub.distanceLabel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="mb-1.5 border-t border-white/10 pt-2 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Downtown Storefronts (GPS)
+              </div>
+              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto pr-1">
                 {TORONTO_STOREFRONTS.map((st) => (
                   <button
                     key={st.id}
@@ -433,9 +468,17 @@ export function SimControlsHud({
       <div className="flex items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           {showMinimap && (
-            <div className="w-[210px] self-start overflow-hidden rounded-lg border border-white/15 bg-[#0a0f17]/95 shadow-lg">
+            <button
+              type="button"
+              onClick={onToggleMinimapMode}
+              title="Toggle City / GTA Regional Map"
+              className="pointer-events-auto relative w-[210px] self-start overflow-hidden rounded-lg border border-white/15 bg-[#0a0f17]/95 shadow-lg cursor-pointer"
+            >
               <canvas ref={minimapRef} width={210} height={144} className="block h-[144px] w-[210px]" />
-            </div>
+              <span className="absolute top-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                {minimapMode === 'gta' ? 'GTA 1:1' : 'CITY'}
+              </span>
+            </button>
           )}
 
           <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#0d131d]/90 px-3 py-1.5 text-[11px] shadow-md">

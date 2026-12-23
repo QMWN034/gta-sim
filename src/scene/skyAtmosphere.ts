@@ -41,7 +41,7 @@ const PRESETS: Record<TimeOfDay, AtmospherePreset> = {
     mid: '#6ba8db',
     horizon: '#d8e8f5',
     fog: '#c9dceb',
-    fogDensity: 0.00052,
+    fogDensity: 0.00024,
     sunDir: [0.48, 0.72, -0.5],
     sunColor: '#fff6e5',
     sunIntensity: 2.15,
@@ -60,7 +60,7 @@ const PRESETS: Record<TimeOfDay, AtmospherePreset> = {
     mid: '#6f4c69',
     horizon: '#e89566',
     fog: '#b87660',
-    fogDensity: 0.00062,
+    fogDensity: 0.00028,
     sunDir: [-0.82, 0.19, 0.54],
     sunColor: '#ffb578',
     sunIntensity: 1.85,
@@ -79,7 +79,7 @@ const PRESETS: Record<TimeOfDay, AtmospherePreset> = {
     mid: '#0d172e',
     horizon: '#20304f',
     fog: '#121c33',
-    fogDensity: 0.00072,
+    fogDensity: 0.00032,
     sunDir: [-0.4, 0.55, -0.7],
     sunColor: '#9ec5fe',
     sunIntensity: 0.58,
@@ -173,7 +173,7 @@ export function createSkyAtmosphere(initial: TimeOfDay = 'sunset'): SkyAtmospher
     uTime: { value: 0 },
   };
 
-  const geo = new THREE.SphereGeometry(2200, 32, 20);
+  const geo = new THREE.SphereGeometry(9200, 32, 20);
   const mat = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: VERT,

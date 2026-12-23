@@ -1,8 +1,10 @@
 import type { BakedRoad, RoadCorridor } from './mapLoader';
 import { axisOfVector, isIntersectionStopSign, type RoadAxis } from './trafficSignals';
 
-// Flip to false when expanding the Gardiner east/west beyond the downtown core
-export const ENABLE_GARDINER_END_LOOPS = true;
+import { buildGtaHighwayNetwork, type GtaHighwayNetwork } from './gtaHighways';
+
+// Expanded into full 1:1 GTA highway ring (QEW West -> Sherway -> 403 -> Square One & DVP -> 401 -> 427/YYZ)
+export const ENABLE_GARDINER_END_LOOPS = false;
 
 export interface WallSegment {
   ax: number;
@@ -1209,6 +1211,18 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
+  // ── Seamless 1:1 GTA Regional Highway Ring & 3 Outer Life-Sized Hub Corridors ──
+  const westJoinCenter: [number, number] = [xMin, (wbPts[0][1] + ebPts[0][1]) * 0.5];
+  const eastJoinCenter: [number, number] = [xMax, (wbPts[deckSteps][1] + ebPts[deckSteps][1]) * 0.5];
+  const gtaNetwork: GtaHighwayNetwork = buildGtaHighwayNetwork({
+    westJoinCenter,
+    eastJoinCenter,
+    deckY,
+    startCorridorId: nextCorridorId,
+  });
+  corridors.push(...gtaNetwork.corridors);
+  highwaySigns.push(...gtaNetwork.signs);
+
   return {
     roads,
     corridors,
@@ -1226,5 +1240,6 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     ttcRoutes,
     busRoutes,
     spawn,
+    gtaNetwork,
   };
 }

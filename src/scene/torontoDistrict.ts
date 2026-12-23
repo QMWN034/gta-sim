@@ -13,7 +13,9 @@ export interface LandmarkFootprint {
  * placed just south of Queens Quay West (curves slightly SW).
  */
 export function lakeOntarioShoreZ(x: number): number {
-  return 478 - x * 0.24;
+  if (x >= -1500) return 478 - x * 0.24;
+  // Southwest curve past Humber Bay, Sherway Gardens, and Port Credit / Square One
+  return 838 + (-1500 - x) * 0.34;
 }
 
 /**
