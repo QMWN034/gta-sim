@@ -5,15 +5,15 @@ import { useEffect, useState } from 'react';
 const SLIDES = [
   {
     src: '/images/loading/skyline.jpg',
-    caption: 'Downtown Toronto Waterfront · Lake Ontario & CN Tower',
+    caption: 'Lake Ontario Waterfront & Downtown Skyline',
   },
   {
     src: '/images/loading/gardiner.jpg',
-    caption: 'Gardiner Expressway Eastbound · Sunset Approach',
+    caption: 'Gardiner Expressway Eastbound at Sunset',
   },
   {
     src: '/images/loading/streetcar.jpg',
-    caption: 'King Street West · TTC 504 Streetcar & Ground-Floor Storefronts',
+    caption: 'King Street West & 504 TTC Streetcar',
   },
 ];
 
@@ -46,8 +46,7 @@ export function LoadingScreen({ ready, onSkip }: Props) {
   const active = SLIDES[slideIdx];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#090c12] font-serif text-zinc-100">
-      {/* Full-bleed real-photo Toronto background slideshow */}
+    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#0a0f17] font-sans text-zinc-100">
       {SLIDES.map((s, idx) => (
         <img
           key={s.src}
@@ -58,87 +57,74 @@ export function LoadingScreen({ ready, onSkip }: Props) {
           }`}
         />
       ))}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#090c12] via-[#090c12]/65 to-[#090c12]/50" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#0a0f17] via-[#0a0f17]/60 to-[#0a0f17]/45" />
 
-      {/* Top Bar */}
+      {/* Header */}
       <div className="relative z-10 flex items-center justify-between px-8 py-6">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-white drop-shadow-md">
+          <h1 className="font-display text-4xl font-bold tracking-tight text-white drop-shadow-md">
             Toronto Drive
           </h1>
-          <p className="mt-1 text-sm italic text-zinc-300">{active.caption}</p>
+          <p className="mt-1 text-sm text-zinc-300">{active.caption}</p>
         </div>
 
         <button
           type="button"
           onClick={onSkip}
-          className="flex items-center gap-2.5 border border-amber-400/80 bg-[#0e1116]/90 px-5 py-2.5 text-sm font-semibold text-amber-300 shadow-lg hover:bg-amber-400 hover:text-zinc-950 cursor-pointer"
+          className="flex items-center gap-2.5 rounded-md bg-amber-400 px-5 py-2.5 font-display text-sm font-bold text-zinc-950 shadow-lg transition-colors hover:bg-amber-300 cursor-pointer whitespace-nowrap shrink-0"
         >
-          <span>{ready ? 'Enter City' : 'Skip Loading'}</span>
-          <kbd className="border border-current px-1.5 py-0.5 font-mono text-xs">7</kbd>
+          <span>{ready ? 'Play Now' : 'Skip Loading'}</span>
+          <kbd className="rounded bg-zinc-950/15 px-1.5 py-0.5 font-mono text-xs">7</kbd>
         </button>
       </div>
 
-      {/* Bottom: Clear Game Instructions + NPC Bot vs Interactive NPC Legend */}
-      <div className="relative z-10 mx-auto mb-8 grid w-full max-w-6xl grid-cols-1 gap-5 px-8 md:grid-cols-3">
-        <div className="border border-zinc-700/80 bg-[#0e1116]/90 p-5 shadow-xl">
-          <h2 className="border-b border-zinc-700 pb-2 text-lg font-bold text-amber-300">
-            Driving & Transit
-          </h2>
+      {/* Bottom Guide Cards */}
+      <div className="relative z-10 mx-auto mb-8 grid w-full max-w-6xl grid-cols-1 gap-4 px-8 md:grid-cols-3">
+        <div className="rounded-lg bg-[#0f1520]/90 p-5 border border-white/10 shadow-xl">
+          <h2 className="font-display text-lg font-bold text-amber-400">Drive &amp; Explore</h2>
           <ul className="mt-3 space-y-1.5 text-xs leading-relaxed text-zinc-200">
-            <li><strong className="text-white">W A S D</strong> — Drive, walk, or steer (Canadian LHD)</li>
-            <li><strong className="text-white">F</strong> — Step out, re-enter car, or board TTC streetcar/bus</li>
-            <li><strong className="text-white">E</strong> — Enter ground-floor storefront or talk to NPC</li>
-            <li><strong className="text-white">C / M / R / H</strong> — Camera, minimap, rev engine, horn</li>
-            <li><strong className="text-white">7</strong> — Accident rules, police settings & recovery menu</li>
+            <li><strong className="text-white">W A S D</strong> — Drive, walk, or steer on the right lane</li>
+            <li><strong className="text-white">F</strong> — Exit car, hop into any gold-halo car, or board TTC</li>
+            <li><strong className="text-white">P</strong> — Open your Phone (Delivery Job, 4 Cars, GPS)</li>
+            <li><strong className="text-white">E</strong> — Enter storefront or talk to a gold-halo local</li>
+            <li><strong className="text-white">7</strong> — Accident &amp; police rules menu</li>
           </ul>
         </div>
 
-        <div className="border border-zinc-700/80 bg-[#0e1116]/90 p-5 shadow-xl">
-          <h2 className="border-b border-zinc-700 pb-2 text-lg font-bold text-amber-300">
-            NPC Bot vs. Interactive NPC
-          </h2>
+        <div className="rounded-lg bg-[#0f1520]/90 p-5 border border-white/10 shadow-xl">
+          <h2 className="font-display text-lg font-bold text-amber-400">Gold Halos &amp; Bots</h2>
           <div className="mt-3 space-y-2.5 text-xs leading-relaxed text-zinc-200">
-            <div className="flex items-start gap-2.5">
-              <span className="mt-1 inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-zinc-400 bg-zinc-600" />
-              <div>
-                <div className="font-bold text-zinc-100">Ambient NPC Bot (Crowd)</div>
-                <p className="text-zinc-400">
-                  Walks sidewalks, stops at red crosswalk signals, and cycles along road edges. Background life — cannot talk to.
-                </p>
-              </div>
+            <div>
+              <div className="font-semibold text-white">Your 4 Parked Cars (Gold Halo)</div>
+              <p className="text-zinc-400">
+                BMW M340i, Honda Civic, Toyota RAV4, and Volvo XC60 wait in downtown parking lots. Walk up and press F to switch cars anytime.
+              </p>
             </div>
-            <div className="flex items-start gap-2.5">
-              <span className="mt-1 inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-white bg-amber-400" />
-              <div>
-                <div className="font-bold text-amber-300">Interactive NPC (Gold Marker)</div>
-                <p className="text-zinc-300">
-                  Has a glowing gold halo above their head. Press <strong className="text-white">E</strong> to talk, <strong className="text-white">J/K</strong> to spar, or stop to help if injured.
-                </p>
-              </div>
+            <div>
+              <div className="font-semibold text-amber-300">Interactive Locals vs. Crowd Bots</div>
+              <p className="text-zinc-400">
+                Plain walkers and cyclists are background bots obeying lights. Locals with a gold ring overhead can talk, react, or unlock help stories.
+              </p>
             </div>
           </div>
         </div>
 
-        <div className="border border-zinc-700/80 bg-[#0e1116]/90 p-5 shadow-xl">
-          <h2 className="border-b border-zinc-700 pb-2 text-lg font-bold text-amber-300">
-            Accidents & Police Rules
-          </h2>
+        <div className="rounded-lg bg-[#0f1520]/90 p-5 border border-white/10 shadow-xl">
+          <h2 className="font-display text-lg font-bold text-amber-400">Delivery Job &amp; Traffic</h2>
           <ul className="mt-3 space-y-1.5 text-xs leading-relaxed text-zinc-200">
-            <li><strong className="text-white">Hit a car:</strong> -20 Social Points & Toronto Police pursue you.</li>
-            <li><strong className="text-white">Escape cops:</strong> -$100 CAD fine & +7 demerit points.</li>
-            <li><strong className="text-white">Hit a pedestrian:</strong> Stop and help them to unlock a story!</li>
-            <li><strong className="text-white">Storefronts:</strong> Built into building ground floors across downtown.</li>
+            <li><strong className="text-white">Delivery Driver:</strong> Toggle on/off from your Phone for fast CAD payouts.</li>
+            <li><strong className="text-white">Smart Traffic:</strong> Cars keep spacing, obey lights, and brake if you stop ahead.</li>
+            <li><strong className="text-white">Collisions:</strong> Hits cost social points &amp; trigger police pursuits.</li>
           </ul>
-          <div className="mt-3 flex items-center gap-1.5">
+          <div className="mt-4 flex items-center gap-1.5">
             {SLIDES.map((s, idx) => (
               <button
                 key={s.src}
                 type="button"
-                aria-label={`View slide ${idx + 1}`}
+                aria-label={`View photo ${idx + 1}`}
                 onClick={() => setSlideIdx(idx)}
-                className={`h-1.5 flex-1 cursor-pointer transition-colors ${
-                  idx === slideIdx ? 'bg-amber-400' : 'bg-zinc-600 hover:bg-zinc-400'
+                className={`h-1.5 flex-1 rounded-full cursor-pointer transition-colors ${
+                  idx === slideIdx ? 'bg-amber-400' : 'bg-white/25 hover:bg-white/45'
                 }`}
               />
             ))}

@@ -5,27 +5,33 @@ export interface VehicleRig {
   root: THREE.Group;
   wheels: THREE.Object3D[];
   frontSteerPivots: THREE.Group[];
+  paintMats: THREE.MeshStandardMaterial[];
+  setPaint: (hex: string) => void;
   setSteer: (rad: number) => void;
   spinWheels: (distanceDelta: number) => void;
 }
 
-const _sharedTireMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.88 });
-const _sharedRimMat = new THREE.MeshStandardMaterial({ color: '#d8e0eb', metalness: 0.86, roughness: 0.22 });
-const _sharedTrimMat = new THREE.MeshStandardMaterial({ color: '#11161f', metalness: 0.35, roughness: 0.56 });
-const _sharedChromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.92, roughness: 0.16 });
-const _sharedGlassMat = new THREE.MeshStandardMaterial({
-  color: '#0e1726',
-  metalness: 0.88,
-  roughness: 0.08,
+const _sharedTireMat = new THREE.MeshStandardMaterial({ color: '#11141a', roughness: 0.9 });
+const _sharedRimMat = new THREE.MeshStandardMaterial({ color: '#dce4ef', metalness: 0.88, roughness: 0.18 });
+const _sharedBrakeMat = new THREE.MeshStandardMaterial({ color: '#dc2626', metalness: 0.5, roughness: 0.3 });
+const _sharedTrimMat = new THREE.MeshStandardMaterial({ color: '#121720', metalness: 0.32, roughness: 0.52 });
+const _sharedChromeMat = new THREE.MeshStandardMaterial({ color: '#e5ecf5', metalness: 0.94, roughness: 0.14 });
+const _sharedGlassMat = new THREE.MeshPhysicalMaterial({
+  color: '#0c1829',
+  metalness: 0.12,
+  roughness: 0.06,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.05,
   transparent: true,
-  opacity: 0.72,
+  opacity: 0.78,
 });
-const _sharedDashMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.78 });
+const _sharedDashMat = new THREE.MeshStandardMaterial({ color: '#171c24', roughness: 0.8 });
 const _sharedHeadMat = new THREE.MeshStandardMaterial({
-  color: '#f8fafc',
+  color: '#ffffff',
   emissive: '#fef9c3',
-  emissiveIntensity: 2.3,
+  emissiveIntensity: 2.2,
 });
+const _sharedDrlMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
 const _sharedTailMat = new THREE.MeshStandardMaterial({
   color: '#ef4444',
   emissive: '#dc2626',
@@ -34,6 +40,11 @@ const _sharedTailMat = new THREE.MeshStandardMaterial({
 const _sharedPlateMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.5 });
 const _sharedPlateBlue = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.5 });
 const _sharedRoofAmber = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
+const _sharedGreenTaxiMat = new THREE.MeshStandardMaterial({
+  color: '#15803d',
+  metalness: 0.38,
+  roughness: 0.34,
+});
 
 function makeTextBannerTexture(text: string, bg: string, fg: string, w = 256, h = 64) {
   const c = document.createElement('canvas');
@@ -43,7 +54,7 @@ function makeTextBannerTexture(text: string, bg: string, fg: string, w = 256, h 
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = fg;
-  ctx.font = `bold ${Math.round(h * 0.58)}px system-ui, sans-serif`;
+  ctx.font = `700 ${Math.round(h * 0.58)}px "Chakra Petch", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, w * 0.5, h * 0.53);
@@ -53,38 +64,43 @@ function makeTextBannerTexture(text: string, bg: string, fg: string, w = 256, h 
 }
 
 /**
- * Adds a visible Canadian LHD interior (dashboard + steering wheel on the LEFT side = +X when facing +Z!).
+ * Extrudes a realistic side-profile car body along X width, centered on Z (front = +Z).
  */
-function addLhdInterior(root: THREE.Group, w: number, dashY: number, cabinZ: number) {
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.24, 0.42), _sharedDashMat);
-  dash.position.set(0, dashY, cabinZ + 0.52);
-  // Canadian Left-Hand-Drive: facing +Z, driver's LEFT side is +X!
-  const wheelRim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.16, 0.025, 6, 14),
-    _sharedTrimMat
-  );
-  wheelRim.position.set(w * 0.22, dashY + 0.16, cabinZ + 0.34);
-  wheelRim.rotation.x = 0.32;
-  const seatL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.44), _sharedDashMat);
-  seatL.position.set(w * 0.22, dashY - 0.14, cabinZ - 0.1);
-  const seatR = seatL.clone();
-  seatR.position.x = -w * 0.22;
-  root.add(dash, wheelRim, seatL, seatR);
+function buildExtrudedProfile(
+  pts: Array<[number, number]>,
+  width: number,
+  bevelSize = 0.08
+): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  pts.forEach(([z, y], idx) => (idx === 0 ? s.moveTo(z, y) : s.lineTo(z, y)));
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: width - bevelSize * 2,
+    bevelEnabled: true,
+    bevelThickness: bevelSize,
+    bevelSize,
+    bevelSegments: 2,
+  });
+  // Rotate so profile X (length) aligns with world +Z and extrusion depth aligns with world X!
+  geo.translate(0, 0, -(width - bevelSize * 2) * 0.5);
+  geo.rotateY(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
 }
 
-function addWheelSet(
+/** Build a sculpted alloy wheel with 5 spokes and subtle brake caliper. */
+function buildWheelSet(
   root: THREE.Group,
   w: number,
-  len: number,
+  frontZ: number,
+  rearZ: number,
   wheelRadius: number,
-  wheelW: number,
-  addArches = true
+  wheelW: number
 ) {
   const wheels: THREE.Object3D[] = [];
   const frontSteerPivots: THREE.Group[] = [];
-  const frontZ = len * 0.315;
-  const rearZ = -len * 0.315;
-  const trackX = w * 0.485;
+  const trackX = w * 0.465;
 
   for (const [wx, wz, isFront] of [
     [-trackX, frontZ, true],
@@ -96,50 +112,104 @@ function addWheelSet(
     pivot.position.set(wx, wheelRadius, wz);
     const wg = new THREE.Group();
     const tire = new THREE.Mesh(
-      new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelW, 18).rotateZ(Math.PI / 2),
+      new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelW, 20).rotateZ(Math.PI / 2),
       _sharedTireMat
     );
     const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(wheelRadius * 0.64, wheelRadius * 0.64, wheelW + 0.025, 10).rotateZ(
+      new THREE.CylinderGeometry(wheelRadius * 0.68, wheelRadius * 0.68, wheelW + 0.02, 16).rotateZ(
         Math.PI / 2
       ),
       _sharedRimMat
     );
-    const spoke = new THREE.Mesh(
-      new THREE.BoxGeometry(wheelW + 0.032, wheelRadius * 1.15, 0.07),
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(wheelRadius * 0.19, wheelRadius * 0.19, wheelW + 0.04, 10).rotateZ(
+        Math.PI / 2
+      ),
       _sharedTrimMat
     );
-    wg.add(tire, rim, spoke);
-    pivot.add(wg);
+    wg.add(tire, rim, hub);
+    for (let s = 0; s < 5; s++) {
+      const spoke = new THREE.Mesh(
+        new THREE.BoxGeometry(wheelW + 0.032, wheelRadius * 0.62, 0.055),
+        _sharedTrimMat
+      );
+      const a = (s / 5) * Math.PI * 2;
+      spoke.position.set(0, Math.cos(a) * wheelRadius * 0.34, Math.sin(a) * wheelRadius * 0.34);
+      spoke.rotation.x = a;
+      wg.add(spoke);
+    }
+    const caliper = new THREE.Mesh(
+      new THREE.BoxGeometry(wheelW * 0.72, wheelRadius * 0.34, wheelRadius * 0.28),
+      _sharedBrakeMat
+    );
+    caliper.position.set(wx > 0 ? 0.03 : -0.03, wheelRadius * 0.24, -wheelRadius * 0.36);
+    pivot.add(caliper, wg);
     root.add(pivot);
     wheels.push(wg);
     if (isFront) frontSteerPivots.push(pivot);
 
-    if (addArches) {
-      const arch = new THREE.Mesh(
-        new THREE.BoxGeometry(wheelW + 0.1, wheelRadius * 0.38, wheelRadius * 2.1),
-        _sharedTrimMat
-      );
-      arch.position.set(wx > 0 ? w * 0.46 : -w * 0.46, wheelRadius + wheelRadius * 0.72, wz);
-      root.add(arch);
-    }
+    // Subtle dark wheel-well liner tucked cleanly inside fender
+    const arch = new THREE.Mesh(
+      new THREE.CylinderGeometry(wheelRadius + 0.06, wheelRadius + 0.06, wheelW + 0.12, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2),
+      _sharedTrimMat
+    );
+    arch.position.set(wx > 0 ? wx - 0.05 : wx + 0.05, wheelRadius, wz);
+    root.add(arch);
   }
   return { wheels, frontSteerPivots };
 }
 
-function addPlatesAndMirrors(root: THREE.Group, w: number, len: number, mirrorY: number, mirrorZ: number) {
-  const plateFront = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.04), _sharedPlateMat);
-  plateFront.position.set(0, 0.46, len * 0.515);
-  const plateRear = plateFront.clone();
-  plateRear.position.set(0, 0.54, -len * 0.515);
-  const plateBlueBar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.046), _sharedPlateBlue);
-  plateBlueBar.position.set(0, 0.59, -len * 0.515);
+function addLhdInterior(root: THREE.Group, w: number, dashY: number, cabinZ: number) {
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(w * 0.74, 0.22, 0.42), _sharedDashMat);
+  dash.position.set(0, dashY, cabinZ + 0.46);
+  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.025, 6, 14), _sharedTrimMat);
+  wheelRim.position.set(w * 0.2, dashY + 0.16, cabinZ + 0.28);
+  wheelRim.rotation.x = 0.32;
+  const seatL = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.42), _sharedDashMat);
+  seatL.position.set(w * 0.2, dashY - 0.12, cabinZ - 0.12);
+  const seatR = seatL.clone();
+  seatR.position.x = -w * 0.2;
+  root.add(dash, wheelRim, seatL, seatR);
+}
 
-  const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.16), _sharedTrimMat);
-  mirrorL.position.set(w * 0.54, mirrorY, mirrorZ);
+function addDetails(
+  root: THREE.Group,
+  w: number,
+  len: number,
+  mirrorY: number,
+  mirrorZ: number,
+  dualExhaust = true
+) {
+  // Ontario front & rear license plates (white + blue accent strip)
+  const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.03), _sharedPlateMat);
+  plateF.position.set(0, 0.4, len * 0.505);
+  const plateR = plateF.clone();
+  plateR.position.set(0, 0.52, -len * 0.505);
+  const blueStrip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.035, 0.036), _sharedPlateBlue);
+  blueStrip.position.set(0, 0.57, -len * 0.505);
+
+  // Aerodynamic side mirrors
+  const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.16), _sharedTrimMat);
+  mirrorL.position.set(w * 0.52, mirrorY, mirrorZ);
   const mirrorR = mirrorL.clone();
-  mirrorR.position.x = -w * 0.54;
-  root.add(plateFront, plateRear, plateBlueBar, mirrorL, mirrorR);
+  mirrorR.position.x = -w * 0.52;
+
+  root.add(plateF, plateR, blueStrip, mirrorL, mirrorR);
+
+  // Rear diffuser + chrome dual exhaust tips
+  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.14, 0.14), _sharedTrimMat);
+  diffuser.position.set(0, 0.3, -len * 0.49);
+  root.add(diffuser);
+  if (dualExhaust) {
+    for (const side of [-1, 1] as const) {
+      const tip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.14, 10).rotateX(Math.PI / 2),
+        _sharedChromeMat
+      );
+      tip.position.set(side * w * 0.28, 0.28, -len * 0.52);
+      root.add(tip);
+    }
+  }
 }
 
 export function buildDetailedVehicle(
@@ -150,199 +220,271 @@ export function buildDetailedVehicle(
   if (isTtc) return buildTtcStreetcar();
 
   const root = new THREE.Group();
-  const w = spec.width ?? 1.94;
-  const h = spec.height ?? 1.44;
-  const len = spec.length ?? 4.62;
+  const w = spec.width ?? 1.92;
+  const len = spec.length ?? 4.65;
   const isTaxi = spec.bodyStyle === 'taxi';
+  const style = spec.bodyStyle;
 
-  const paintMat = new THREE.MeshStandardMaterial({
-    color: colorOverride ?? spec.accentColor ?? '#2563eb',
-    metalness: isTaxi ? 0.4 : 0.72,
-    roughness: isTaxi ? 0.34 : 0.2,
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: colorOverride ?? spec.accentColor ?? '#1d4ed8',
+    metalness: isTaxi ? 0.35 : 0.68,
+    roughness: isTaxi ? 0.32 : 0.22,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
   });
-  const secondMat = isTaxi
-    ? new THREE.MeshStandardMaterial({ color: '#15803d', metalness: 0.38, roughness: 0.35 })
-    : paintMat;
+  const paintMats: THREE.MeshStandardMaterial[] = [paintMat];
 
-  const wheelRadius =
-    spec.bodyStyle === 'pickup'
-      ? 0.5
-      : spec.bodyStyle === 'box_suv'
-        ? 0.47
-        : spec.bodyStyle === 'minivan' || spec.bodyStyle === 'compact_suv'
-          ? 0.42
-          : 0.37;
-  const wheelW = spec.bodyStyle === 'pickup' || spec.bodyStyle === 'box_suv' ? 0.32 : 0.26;
+  const isSuv = style === 'toyota_suv' || style === 'volvo_suv';
+  const isPickup = style === 'pickup';
+  const isVan = style === 'minivan';
+  const isHatch = style === 'vw_hatch';
 
-  // Sculpted lower rocker / bumpers
-  const rocker = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.18, len * 0.96), _sharedTrimMat);
-  rocker.position.set(0, wheelRadius * 0.76, 0);
-  root.add(rocker);
+  const wheelRadius = isPickup ? 0.46 : isSuv ? 0.41 : isVan ? 0.39 : 0.35;
+  const wheelW = isPickup ? 0.3 : 0.25;
+  const halfL = len * 0.5;
+  const frontZ = len * 0.31;
+  const rearZ = -len * 0.31;
 
-  if (spec.bodyStyle === 'pickup') {
-    // Forde F-150 Crew Cab
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.44, len * 0.44), paintMat);
-    cab.position.set(0, 0.98, len * 0.12);
-    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.28, len * 0.36), _sharedGlassMat);
-    cabGlass.position.set(0, 1.44, len * 0.1);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.1, len * 0.34), paintMat);
-    roof.position.set(0, 1.72, len * 0.1);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.4, len * 0.32), paintMat);
-    hood.position.set(0, 0.98, len * 0.35);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.42, 0.12), _sharedChromeMat);
-    grille.position.set(0, 0.98, len * 0.51);
-    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.18, len * 0.44), _sharedTrimMat);
-    bedFloor.position.set(0, 0.84, -len * 0.28);
-    const bedL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.52, len * 0.44), paintMat);
-    bedL.position.set(-w * 0.46, 1.06, -len * 0.28);
-    const bedR = bedL.clone();
-    bedR.position.x = w * 0.46;
-    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.52, 0.12), paintMat);
-    tailgate.position.set(0, 1.06, -len * 0.49);
-    const rollBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.12, 0.14), _sharedChromeMat);
-    rollBar.position.set(0, 1.48, -len * 0.1);
-    addLhdInterior(root, w, 1.24, len * 0.08);
-    root.add(cab, cabGlass, roof, hood, grille, bedFloor, bedL, bedR, tailgate, rollBar);
-  } else if (spec.bodyStyle === 'box_suv') {
-    // Merc G-Class (iconic Yorkville boxy SUV)
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.48, len), paintMat);
-    lower.position.set(0, 0.92, 0);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, h * 0.38, len * 0.72), _sharedGlassMat);
-    cabin.position.set(0, 1.5, -len * 0.08);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.12, len * 0.74), paintMat);
-    roof.position.set(0, 1.88, -len * 0.08);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.74, 0.36, 0.1), _sharedChromeMat);
-    grille.position.set(0, 0.94, len * 0.505);
-    const bullBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.14, 0.18), _sharedChromeMat);
-    bullBar.position.set(0, 0.78, len * 0.55);
-    const spareTire = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 0.24, 14).rotateX(Math.PI / 2),
-      paintMat
+  if (isPickup) {
+    // Ford F-150 Crew Cab sculpted silhouette
+    const lowerGeo = buildExtrudedProfile(
+      [
+        [-halfL, 0.42],
+        [-halfL, 1.18],
+        [-0.55, 1.2],
+        [-0.5, 1.84],
+        [0.62, 1.84],
+        [1.1, 1.24],
+        [halfL - 0.12, 1.22],
+        [halfL, 1.04],
+        [halfL, 0.42],
+      ],
+      w,
+      0.08
     );
-    spareTire.position.set(0, 1.08, -len * 0.53);
-    addLhdInterior(root, w, 1.28, -0.05);
-    root.add(lower, cabin, roof, grille, bullBar, spareTire);
-  } else if (spec.bodyStyle === 'compact_suv') {
-    // Toyoda RAV4 (classic Toronto daily SUV)
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.46, len), paintMat);
-    lower.position.set(0, 0.78, 0);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.18, len * 0.32), paintMat);
-    hood.position.set(0, 1.06, len * 0.32);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, h * 0.34, len * 0.62), _sharedGlassMat);
-    cabin.position.set(0, 1.32, -len * 0.09);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.1, len * 0.58), paintMat);
-    roof.position.set(0, 1.62, -len * 0.1);
-    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len * 0.52), _sharedChromeMat);
-    railL.position.set(w * 0.36, 1.7, -len * 0.1);
-    const railR = railL.clone();
-    railR.position.x = -w * 0.36;
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.28, 0.1), _sharedTrimMat);
-    grille.position.set(0, 0.76, len * 0.505);
-    addLhdInterior(root, w, 1.12, -0.05);
-    root.add(lower, hood, cabin, roof, railL, railR, grille);
-  } else if (spec.bodyStyle === 'minivan') {
-    // Toyoda Sienna family minivan
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.5, len), paintMat);
-    body.position.set(0, 0.84, 0);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.34, len * 0.78), _sharedGlassMat);
-    glass.position.set(0, 1.4, -0.06);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.1, len * 0.74), paintMat);
-    roof.position.set(0, 1.74, -0.06);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.3, 0.1), _sharedChromeMat);
-    grille.position.set(0, 0.68, len * 0.505);
-    addLhdInterior(root, w, 1.16, 0.02);
-    root.add(body, glass, roof, grille);
-  } else if (spec.bodyStyle === 'ev_suv') {
-    // Telsa Model Y EV crossover
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.42, len), paintMat);
-    lower.position.set(0, 0.72, 0);
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.18, len * 0.28), paintMat);
-    nose.position.set(0, 0.98, len * 0.34);
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, h * 0.36, len * 0.64), _sharedGlassMat);
-    canopy.position.set(0, 1.18, -len * 0.07);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.08, len * 0.54), _sharedGlassMat);
-    roof.position.set(0, 1.5, -len * 0.08);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.07, 0.18), _sharedTrimMat);
-    lip.position.set(0, 0.48, len * 0.51);
-    addLhdInterior(root, w, 1.0, -0.04);
-    root.add(lower, nose, canopy, roof, lip);
-  } else if (spec.bodyStyle === 'sedan' || spec.bodyStyle === 'taxi') {
-    // Hondu Civic R or iconic Toronto Beck Taxi!
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.42, len), paintMat);
-    lower.position.set(0, 0.62, 0);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.16, len * 0.3), secondMat);
-    hood.position.set(0, 0.9, len * 0.32);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, h * 0.34, len * 0.52), _sharedGlassMat);
-    cabin.position.set(0, 1.06, -len * 0.06);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.09, len * 0.46), secondMat);
-    roof.position.set(0, 1.32, -len * 0.06);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.22, 0.1), _sharedTrimMat);
-    grille.position.set(0, 0.58, len * 0.505);
-    addLhdInterior(root, w, 0.92, -0.06);
-    root.add(lower, hood, cabin, roof, grille);
+    const body = new THREE.Mesh(lowerGeo, paintMat);
+    const glassGeo = buildExtrudedProfile(
+      [
+        [-0.44, 1.24],
+        [-0.42, 1.72],
+        [0.54, 1.72],
+        [1.02, 1.26],
+      ],
+      w * 0.88,
+      0.04
+    );
+    const glass = new THREE.Mesh(glassGeo, _sharedGlassMat);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.42, 0.1), _sharedChromeMat);
+    grille.position.set(0, 0.88, halfL + 0.02);
+    const bedLiner = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.14, len * 0.39), _sharedTrimMat);
+    bedLiner.position.set(0, 1.15, -halfL + len * 0.21);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.09, 0.12), _sharedChromeMat);
+    bar.position.set(0, 1.48, -0.58);
+    addLhdInterior(root, w, 1.24, 0.25);
+    root.add(body, glass, grille, bedLiner, bar);
+  } else if (isSuv || isVan) {
+    // Sculpted modern SUV / Minivan profile (Toyota RAV4 XSE, Volvo XC60, Toyota Sienna)
+    const roofH = isVan ? 1.74 : 1.64;
+    const bodyGeo = buildExtrudedProfile(
+      [
+        [-halfL, 0.34],
+        [-halfL + 0.08, 1.05],
+        [-halfL + 0.34, roofH - 0.06],
+        [0.62, roofH],
+        [1.22, 1.1],
+        [halfL - 0.2, 0.96],
+        [halfL, 0.72],
+        [halfL - 0.06, 0.34],
+      ],
+      w,
+      0.09
+    );
+    const body = new THREE.Mesh(bodyGeo, paintMat);
+    const glassGeo = buildExtrudedProfile(
+      [
+        [-halfL + 0.26, 1.08],
+        [-halfL + 0.44, roofH - 0.11],
+        [0.54, roofH - 0.07],
+        [1.14, 1.12],
+      ],
+      w * 0.92,
+      0.04
+    );
+    const glass = new THREE.Mesh(glassGeo, _sharedGlassMat);
+    root.add(body, glass);
 
-    if (isTaxi) {
-      // Classic Toronto Beck Taxi green doors + glowing roof beacon!
-      const sideGreenL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, len * 0.44), secondMat);
-      sideGreenL.position.set(w * 0.5, 0.62, -0.05);
-      const sideGreenR = sideGreenL.clone();
-      sideGreenR.position.x = -w * 0.5;
-      const taxiBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.22, 0.28),
+    // Subtle roof rails
+    for (const side of [-1, 1] as const) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, len * 0.48), _sharedChromeMat);
+      rail.position.set(side * w * 0.36, roofH + 0.03, -0.35);
+      root.add(rail);
+    }
+
+    if (style === 'volvo_suv') {
+      // Iconic Volvo diagonal iron-mark slash grille + Thor-hammer DRLs
+      const vGrille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.3, 0.08), _sharedTrimMat);
+      vGrille.position.set(0, 0.76, halfL + 0.01);
+      const slash = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.34, 0.09), _sharedChromeMat);
+      slash.position.set(0, 0.76, halfL + 0.02);
+      slash.rotation.z = -0.68;
+      root.add(vGrille, slash);
+      for (const side of [-1, 1] as const) {
+        const thor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.06), _sharedDrlMat);
+        thor.position.set(side * w * 0.34, 0.86, halfL - 0.01);
+        root.add(thor);
+      }
+    } else if (style === 'toyota_suv') {
+      // Toyota RAV4 XSE angular twin-tier grille + contrast dark roof cap
+      const tGrille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.34, 0.08), _sharedTrimMat);
+      tGrille.position.set(0, 0.68, halfL + 0.01);
+      const upperSlot = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.08, 0.09), _sharedChromeMat);
+      upperSlot.position.set(0, 0.9, halfL - 0.01);
+      const blackRoof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.06, len * 0.56), _sharedTrimMat);
+      blackRoof.position.set(0, roofH + 0.01, -0.35);
+      root.add(tGrille, upperSlot, blackRoof);
+    } else {
+      const sGrille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.28, 0.08), _sharedChromeMat);
+      sGrille.position.set(0, 0.68, halfL + 0.01);
+      root.add(sGrille);
+    }
+    addLhdInterior(root, w, 1.08, 0.16);
+  } else if (isHatch) {
+    // VW Golf R crisp hatchback silhouette
+    const bodyGeo = buildExtrudedProfile(
+      [
+        [-halfL, 0.28],
+        [-halfL + 0.06, 0.96],
+        [-halfL + 0.32, 1.44],
+        [0.48, 1.46],
+        [1.1, 0.96],
+        [halfL - 0.18, 0.82],
+        [halfL, 0.58],
+        [halfL - 0.04, 0.28],
+      ],
+      w,
+      0.09
+    );
+    const body = new THREE.Mesh(bodyGeo, paintMat);
+    const glassGeo = buildExtrudedProfile(
+      [
+        [-halfL + 0.26, 0.98],
+        [-halfL + 0.42, 1.38],
+        [0.4, 1.39],
+        [1.04, 0.98],
+      ],
+      w * 0.91,
+      0.04
+    );
+    const glass = new THREE.Mesh(glassGeo, _sharedGlassMat);
+    // Signature VW horizontal lightbar + emblem strip
+    const vwBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.8, 0.05, 0.07), _sharedDrlMat);
+    vwBar.position.set(0, 0.78, halfL - 0.01);
+    const lowerIntake = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.2, 0.08), _sharedTrimMat);
+    lowerIntake.position.set(0, 0.46, halfL + 0.01);
+    const hatchWing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.06, 0.24), _sharedTrimMat);
+    hatchWing.position.set(0, 1.44, -halfL + 0.28);
+    addLhdInterior(root, w, 0.92, 0.06);
+    root.add(body, glass, vwBar, lowerIntake, hatchWing);
+  } else {
+    // Sleek 3-box sculpted sedans: BMW M340i, Honda Civic Touring, and Beck Taxi!
+    const roofH = style === 'bmw_sedan' ? 1.39 : 1.41;
+    const bodyGeo = buildExtrudedProfile(
+      [
+        [-halfL, 0.28],
+        [-halfL + 0.06, 0.88],
+        [-halfL + 0.52, 0.94],
+        [-1.08, roofH - 0.05],
+        [0.36, roofH],
+        [1.02, 0.96],
+        [halfL - 0.2, 0.82],
+        [halfL, 0.58],
+        [halfL - 0.04, 0.28],
+      ],
+      w,
+      0.09
+    );
+    const body = new THREE.Mesh(bodyGeo, paintMat);
+    const glassGeo = buildExtrudedProfile(
+      [
+        [-1.02, 0.96],
+        [-0.78, roofH - 0.08],
+        [0.3, roofH - 0.07],
+        [0.95, 0.97],
+      ],
+      w * 0.9,
+      0.04
+    );
+    const glass = new THREE.Mesh(glassGeo, _sharedGlassMat);
+    root.add(body, glass);
+
+    if (style === 'bmw_sedan') {
+      // Iconic BMW twin kidney grille + lip spoiler + angel-eye DRLs
+      for (const side of [-1, 1] as const) {
+        const kidneyFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.25, 0.07), _sharedChromeMat);
+        kidneyFrame.position.set(side * 0.2, 0.62, halfL + 0.01);
+        const kidneyCore = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.08), _sharedTrimMat);
+        kidneyCore.position.set(side * 0.2, 0.62, halfL + 0.015);
+        root.add(kidneyFrame, kidneyCore);
+      }
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.06, 0.16), _sharedTrimMat);
+      lip.position.set(0, 0.95, -halfL + 0.16);
+      const splitter = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.06, 0.22), _sharedTrimMat);
+      splitter.position.set(0, 0.26, halfL - 0.06);
+      root.add(lip, splitter);
+    } else if (style === 'honda_sedan') {
+      // Honda Civic crisp lower honeycomb intake + chrome wing bar
+      const hIntake = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.2, 0.08), _sharedTrimMat);
+      hIntake.position.set(0, 0.44, halfL + 0.01);
+      const hWing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, 0.06, 0.09), _sharedChromeMat);
+      hWing.position.set(0, 0.72, halfL + 0.01);
+      const duck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.05, 0.14), _sharedTrimMat);
+      duck.position.set(0, 0.93, -halfL + 0.22);
+      root.add(hIntake, hWing, duck);
+    } else if (isTaxi) {
+      // Toronto Beck Taxi signature green doors + illuminated roof sign!
+      const gDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, len * 0.44), _sharedGreenTaxiMat);
+      gDoorL.position.set(w * 0.505, 0.62, -0.05);
+      const gDoorR = gDoorL.clone();
+      gDoorR.position.x = -w * 0.505;
+      const roofSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.72, 0.22, 0.28),
         new THREE.MeshBasicMaterial({
           map: makeTextBannerTexture('BECK', '#fef08a', '#18181b', 128, 48),
         })
       );
-      taxiBox.position.set(0, 1.48, -0.04);
-      root.add(sideGreenL, sideGreenR, taxiBox);
-    } else {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.08, 0.24), _sharedTrimMat);
-      wing.position.set(0, 1.0, -len * 0.46);
-      const strutL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.14), _sharedTrimMat);
-      strutL.position.set(w * 0.28, 0.88, -len * 0.46);
-      const strutR = strutL.clone();
-      strutR.position.x = -w * 0.28;
-      root.add(wing, strutL, strutR);
+      roofSign.position.set(0, roofH + 0.12, -0.04);
+      root.add(gDoorL, gDoorR, roofSign);
     }
-  } else {
-    // Bavaria M3 Sport Coupe
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.42, len), paintMat);
-    lower.position.set(0, 0.58, 0);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.15, len * 0.34), paintMat);
-    hood.position.set(0, 0.84, len * 0.3);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, h * 0.35, len * 0.48), _sharedGlassMat);
-    cabin.position.set(0, 1.0, -len * 0.06);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.8, 0.08, len * 0.42), _sharedTrimMat);
-    roof.position.set(0, 1.25, -len * 0.06);
-    const grilleL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.09), _sharedTrimMat);
-    grilleL.position.set(-0.17, 0.56, len * 0.505);
-    const grilleR = grilleL.clone();
-    grilleR.position.x = 0.17;
-    const splitter = new THREE.Mesh(new THREE.BoxGeometry(w * 1.03, 0.08, 0.34), _sharedTrimMat);
-    splitter.position.set(0, 0.3, len * 0.49);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.07, 0.22), _sharedTrimMat);
-    wing.position.set(0, 0.9, -len * 0.46);
-    addLhdInterior(root, w, 0.88, -0.06);
-    root.add(lower, hood, cabin, roof, grilleL, grilleR, splitter, wing);
+    addLhdInterior(root, w, 0.88, 0.04);
   }
 
-  // Headlights & crisp full-width/dual taillights
-  const hlY = spec.bodyStyle === 'pickup' || spec.bodyStyle === 'box_suv' ? 0.96 : 0.7;
-  const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.08), _sharedHeadMat);
-  hlL.position.set(-w * 0.35, hlY, len * 0.505);
-  const hlR = hlL.clone();
-  hlR.position.x = w * 0.35;
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.12, 0.08), _sharedTailMat);
-  tailBar.position.set(0, hlY + 0.1, -len * 0.505);
-  root.add(hlL, hlR, tailBar);
+  // Headlights & crisp wrap-around LED taillights
+  const hlY = isPickup ? 0.95 : isSuv || isVan ? 0.8 : 0.68;
+  for (const side of [-1, 1] as const) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.08), _sharedHeadMat);
+    hl.position.set(side * w * 0.34, hlY, halfL - 0.01);
+    root.add(hl);
 
-  addPlatesAndMirrors(root, w, len, hlY + 0.28, len * 0.16);
-  const { wheels, frontSteerPivots } = addWheelSet(root, w, len, wheelRadius, wheelW);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.1, 0.08), _sharedTailMat);
+    tl.position.set(side * w * 0.32, hlY + 0.16, -halfL + 0.01);
+    root.add(tl);
+  }
+  // Thin rear LED connecting strip
+  const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.04, 0.06), _sharedTailMat);
+  tailStrip.position.set(0, hlY + 0.16, -halfL + 0.01);
+  root.add(tailStrip);
+
+  addDetails(root, w, len, hlY + 0.28, len * 0.16, !isTaxi);
+  const { wheels, frontSteerPivots } = buildWheelSet(root, w, frontZ, rearZ, wheelRadius, wheelW);
 
   return {
     root,
     wheels,
     frontSteerPivots,
+    paintMats,
+    setPaint(hex: string) {
+      for (const m of paintMats) m.color.set(hex);
+    },
     setSteer(rad: number) {
       for (const p of frontSteerPivots) p.rotation.y = rad;
     },
@@ -364,7 +506,7 @@ export function buildTtcStreetcar(routeCode = '504 KING'): VehicleRig {
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#0f172a',
     emissive: '#fef3c7',
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.24,
     roughness: 0.14,
     metalness: 0.65,
   });
@@ -384,7 +526,6 @@ export function buildTtcStreetcar(routeCode = '504 KING'): VehicleRig {
   }
   const bellows = new THREE.Mesh(new THREE.BoxGeometry(2.35, 2.55, 1.3), darkMat);
   bellows.position.set(0, 1.7, 0);
-  // Roof pantograph
   const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 1.2), darkMat);
   pantoBase.position.set(0, 3.4, 2.8);
   const pantoArm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.45, 0.1), _sharedChromeMat);
@@ -399,7 +540,7 @@ export function buildTtcStreetcar(routeCode = '504 KING'): VehicleRig {
   const hlR = hlL.clone();
   hlR.position.x = 0.85;
   root.add(bellows, pantoBase, pantoArm, pantoShoe, destSign, hlL, hlR);
-  return { root, wheels: [], frontSteerPivots: [], setSteer() {}, spinWheels() {} };
+  return { root, wheels: [], frontSteerPivots: [], paintMats: [], setPaint() {}, setSteer() {}, spinWheels() {} };
 }
 
 /**
@@ -465,6 +606,8 @@ export function buildTtcBus(routeCode = '6 BAY'): VehicleRig {
     root,
     wheels,
     frontSteerPivots: [],
+    paintMats: [],
+    setPaint() {},
     setSteer() {},
     spinWheels(d: number) {
       for (const wh of wheels) wh.rotation.x += d / 0.5;
@@ -488,7 +631,6 @@ export function buildGoTrain(label = 'GO LAKESHORE'): VehicleRig {
     roughness: 0.14,
   });
 
-  // MP40PH-3C Locomotive at lead (+Z)
   const loco = new THREE.Group();
   loco.position.set(0, 0, 36);
   const locoBody = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.6, 18.5), whiteMat);
@@ -511,7 +653,6 @@ export function buildGoTrain(label = 'GO LAKESHORE'): VehicleRig {
   loco.add(locoBody, locoTop, locoStripe, cabWin, headlight, banner, chassis);
   root.add(loco);
 
-  // 4 Iconic Octagonal BiLevel Double-Decker Coaches trailing behind
   for (let c = 0; c < 4; c++) {
     const coach = new THREE.Group();
     coach.position.set(0, 0, 15.5 - c * 20.5);
@@ -523,7 +664,6 @@ export function buildGoTrain(label = 'GO LAKESHORE'): VehicleRig {
     greenStripe.position.set(0, 2.55, 0);
     const limeBand = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.28, 19.26), goLime);
     limeBand.position.set(0, 1.35, 0);
-    // Double-decker window ribbons
     const winLow = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.72, 17.6), winMat);
     winLow.position.set(0, 1.88, 0);
     const winHigh = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.72, 17.6), winMat);
@@ -534,5 +674,5 @@ export function buildGoTrain(label = 'GO LAKESHORE'): VehicleRig {
     root.add(coach);
   }
 
-  return { root, wheels: [], frontSteerPivots: [], setSteer() {}, spinWheels() {} };
+  return { root, wheels: [], frontSteerPivots: [], paintMats: [], setPaint() {}, setSteer() {}, spinWheels() {} };
 }

@@ -18,6 +18,22 @@ import {
 } from '@/sim/roadNetwork';
 import { LANDMARK_FOOTPRINTS, lakeOntarioShoreZ } from '@/scene/torontoDistrict';
 import { TORONTO_STOREFRONTS } from '@/sim/storefronts';
+import { buildParkedCarsInstanced, type ParkedCarSpot } from '@/scene/trafficCrowd';
+
+export interface HeroParkingSpot {
+  lotName: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface ParkingLotSummary {
+  name: string;
+  x: number;
+  z: number;
+  stalls: number;
+}
 
 function configureTex(tex: THREE.CanvasTexture, maxAnisotropy: number, repeat = false) {
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -41,10 +57,26 @@ function makeRoadTexture(isHighway: boolean, lanes: number, oneway: boolean, max
     ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(5,8,15,0.12)';
     ctx.fillRect((i * 73) % 256, (i * 137) % 512, 3 + (i % 4), 2 + (i % 3));
   }
-  // Edge lines
-  ctx.fillStyle = isHighway ? '#eab308' : '#cbd5e1';
-  ctx.fillRect(8, 0, 5, 512);
-  ctx.fillRect(243, 0, 5, 512);
+  // Painted emerald-green downtown bike lanes along curb edges on city streets!
+  if (!isHighway) {
+    ctx.fillStyle = 'rgba(22, 163, 74, 0.85)';
+    ctx.fillRect(0, 0, 26, 512);
+    ctx.fillRect(230, 0, 26, 512);
+    // Crisp white bike-lane separator stripes
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(26, 0, 4, 512);
+    ctx.fillRect(226, 0, 4, 512);
+    // Subtle bike lane diamond ticks
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    for (let y = 40; y < 512; y += 160) {
+      ctx.fillRect(10, y, 6, 18);
+      ctx.fillRect(240, y, 6, 18);
+    }
+  } else {
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(8, 0, 5, 512);
+    ctx.fillRect(243, 0, 5, 512);
+  }
   // Center double yellow on two-way roads
   if (!oneway) {
     ctx.fillStyle = '#eab308';
@@ -53,10 +85,11 @@ function makeRoadTexture(isHighway: boolean, lanes: number, oneway: boolean, max
   }
   // Lane dividers
   const divCount = Math.max(1, lanes - 1);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.8)';
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.82)';
   for (let d = 1; d <= divCount; d++) {
     const x = Math.round((256 * d) / (divCount + 1));
-    if (!oneway && Math.abs(x - 128) < 16) continue;
+    if (!oneway && Math.abs(x - 128) < 18) continue;
+    if (!isHighway && (x < 38 || x > 218)) continue;
     for (let y = 0; y < 512; y += 64) ctx.fillRect(x - 2, y + 10, 4, 30);
   }
   return configureTex(new THREE.CanvasTexture(c), maxAniso, true);
@@ -158,53 +191,44 @@ function makeIntersectionBoxTexture(maxAniso: number, isStopSign: boolean) {
     ctx.fillRect((i * 83) % 512, (i * 127) % 512, 4, 4);
   }
 
-  const m = 58; // Margin outside box for zebra crosswalks
+  const m = 66; // Margin outside open turning box for zebra crosswalks
   const inner = 512 - m * 2;
 
   if (!isStopSign) {
-    // Bold yellow framed BIG X ("Do Not Block Intersection") box
-    ctx.strokeStyle = '#eab308';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(m, m, inner, inner);
+    // Open clean dark asphalt turning box in the center (NO overlapping lines blocking middle!)
+    ctx.fillStyle = '#1e242d';
+    ctx.fillRect(m, m, inner, inner);
 
-    ctx.lineWidth = 12;
-    ctx.beginPath();
-    ctx.moveTo(m + 6, m + 6);
-    ctx.lineTo(512 - m - 6, 512 - m - 6);
-    ctx.moveTo(512 - m - 6, m + 6);
-    ctx.lineTo(m + 6, 512 - m - 6);
-    ctx.stroke();
+    // Subtle crisp corner turning guide arcs
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.25)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 12]);
+    ctx.strokeRect(m + 20, m + 20, inner - 40, inner - 40);
+    ctx.setLineDash([]);
 
-    // Inner subtle diamond accent ring
-    ctx.strokeStyle = 'rgba(234, 179, 8, 0.35)';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(256, m + 12);
-    ctx.lineTo(512 - m - 12, 256);
-    ctx.lineTo(256, 512 - m - 12);
-    ctx.lineTo(m + 12, 256);
-    ctx.closePath();
-    ctx.stroke();
+    // Green bike-box strips hugging the inside edge of each crosswalk
+    ctx.fillStyle = 'rgba(22, 163, 74, 0.82)';
+    ctx.fillRect(m + 4, m - 14, inner - 8, 12);
+    ctx.fillRect(m + 4, 512 - m + 2, inner - 8, 12);
+    ctx.fillRect(m - 14, m + 4, 12, inner - 8);
+    ctx.fillRect(512 - m + 2, m + 4, 12, inner - 8);
   } else {
-    // Subtle corner box for all-way stop
-    ctx.strokeStyle = 'rgba(241, 245, 249, 0.55)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(m + 12, m + 12, inner - 24, inner - 24);
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.5)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(m + 14, m + 14, inner - 28, inner - 28);
   }
 
-  // Crisp zebra crosswalk stripes on all 4 sides
-  ctx.fillStyle = '#e5e7eb';
-  for (let p = m + 18; p < 512 - m - 18; p += 40) {
-    // North & South crosswalks
-    ctx.fillRect(p, 12, 22, 36);
-    ctx.fillRect(p, 512 - 48, 22, 36);
-    // West & East crosswalks
-    ctx.fillRect(12, p, 36, 22);
-    ctx.fillRect(512 - 48, p, 36, 22);
+  // Bright crisp zebra crosswalks on all 4 sides
+  ctx.fillStyle = '#f1f5f9';
+  for (let p = m + 12; p < 512 - m - 16; p += 36) {
+    ctx.fillRect(p, 10, 20, 38);
+    ctx.fillRect(p, 512 - 48, 20, 38);
+    ctx.fillRect(10, p, 38, 20);
+    ctx.fillRect(512 - 48, p, 38, 20);
   }
 
-  // White stop lines outside each crosswalk edge
-  ctx.fillStyle = '#f8fafc';
+  // Crisp white stop bars before each crosswalk
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(m, 0, inner, 8);
   ctx.fillRect(m, 504, inner, 8);
   ctx.fillRect(0, m, 8, inner);
@@ -607,16 +631,32 @@ export function buildCityMeshes(params: {
   grassGeo.rotateX(-Math.PI / 2);
   const grassGround = new THREE.Mesh(
     grassGeo,
-    new THREE.MeshStandardMaterial({ color: '#2b593a', roughness: 0.96 })
+    new THREE.MeshStandardMaterial({ color: '#2b5e3b', roughness: 0.94 })
   );
   grassGround.position.y = 0.25;
   group.add(grassGround);
+
+  // Textured lush green downtown lawn/park ground (NO lifeless drab gray slab!)
+  const lawnCanvas = document.createElement('canvas');
+  lawnCanvas.width = 256;
+  lawnCanvas.height = 256;
+  const lctx = lawnCanvas.getContext('2d')!;
+  lctx.fillStyle = '#336b44';
+  lctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    lctx.fillStyle = i % 3 === 0 ? 'rgba(134, 239, 172, 0.08)' : 'rgba(20, 60, 35, 0.12)';
+    lctx.fillRect((i * 53) % 256, (i * 97) % 256, 6 + (i % 8), 6 + (i % 6));
+  }
+  const lawnTex = configureTex(new THREE.CanvasTexture(lawnCanvas), maxAniso, true);
+  lawnTex.wrapS = THREE.RepeatWrapping;
+  lawnTex.wrapT = THREE.RepeatWrapping;
+  lawnTex.repeat.set(0.03, 0.03);
 
   const urbanGeo = new THREE.ShapeGeometry(makeShoreClippedShape(-1050, 1050, -1080, 6));
   urbanGeo.rotateX(-Math.PI / 2);
   const sidewalkBase = new THREE.Mesh(
     urbanGeo,
-    new THREE.MeshStandardMaterial({ color: '#505661', roughness: 0.92 })
+    new THREE.MeshStandardMaterial({ map: lawnTex, roughness: 0.95 })
   );
   sidewalkBase.position.y = 0.42;
   group.add(sidewalkBase);
@@ -1130,12 +1170,12 @@ export function buildCityMeshes(params: {
 
   let placedCount = 0;
   for (const item of coreBaked) {
-    if (placedCount >= 1150) break;
-    if (!canPlaceBuildingRect(item.rect, 2.2)) continue;
+    if (placedCount >= 2600) break;
+    if (!canPlaceBuildingRect(item.rect, 1.4)) continue;
     try {
       const shape = new THREE.Shape();
       item.fp.forEach(([x, z], i) => (i === 0 ? shape.moveTo(x, -z) : shape.lineTo(x, -z)));
-      const h = Math.min(185, Math.max(14, item.b.height || 30));
+      const h = Math.min(195, Math.max(12, item.b.height || 28));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       const mesh = new THREE.Mesh(geo, [roofMat, facadeMats[placedCount % facadeMats.length]]);
@@ -1214,21 +1254,20 @@ export function buildCityMeshes(params: {
   };
 
   // Dense downtown grid packed neatly around streets with zero collisions
-  const cols = 38;
-  const rows = 28;
+  const cols = 48;
+  const rows = 36;
   let infillCount = 0;
   for (let gx = 0; gx < cols; gx++) {
     for (let gz = 0; gz < rows; gz++) {
-      if (infillCount >= 380) break;
+      if (infillCount >= 720) break;
       const seed = gx * 73 + gz * 41 + 19;
-      const cx = -920 + (gx / (cols - 1)) * 1840 + (infillRng(seed) - 0.5) * 16;
-      const cz = -880 + (gz / (rows - 1)) * 1240 + (infillRng(seed + 1) - 0.5) * 14;
+      const cx = -960 + (gx / (cols - 1)) * 1920 + (infillRng(seed) - 0.5) * 14;
+      const cz = -920 + (gz / (rows - 1)) * 1280 + (infillRng(seed + 1) - 0.5) * 12;
       const distCenter = Math.hypot(cx, cz + 210);
-      const w = 15 + infillRng(seed + 2) * 14;
-      const d = 15 + infillRng(seed + 3) * 14;
-      // Taller towers concentrated near Financial District / King & Bay core!
-      const coreBoost = Math.max(0, 1 - distCenter / 720);
-      const h = 18 + infillRng(seed + 4) * (38 + coreBoost * 115);
+      const w = 14 + infillRng(seed + 2) * 15;
+      const d = 14 + infillRng(seed + 3) * 15;
+      const coreBoost = Math.max(0, 1 - distCenter / 760);
+      const h = 16 + infillRng(seed + 4) * (36 + coreBoost * 125);
 
       const rect: PlacedRect = {
         minX: cx - w * 0.5,
@@ -1239,15 +1278,194 @@ export function buildCityMeshes(params: {
         cz,
         r: Math.hypot(w, d) * 0.5,
       };
-      if (!canPlaceBuildingRect(rect, 3.2)) continue;
+      if (!canPlaceBuildingRect(rect, 2.0)) continue;
       const mat = facadeMats[(infillCount + 1) % facadeMats.length];
       const bldg = makeArticulatedBuilding(seed, w, d, h, mat);
       bldg.position.set(cx, 0.42, cz);
-      // Slight subtle Toronto street-grid alignment (-18 deg ~= -0.31 rad)
       bldg.rotation.y = Math.floor(infillRng(seed + 5) * 2) === 0 ? -0.31 : -0.31 + Math.PI * 0.5;
       group.add(bldg);
       placedBuildings.push(rect);
       infillCount++;
+    }
+  }
+
+  // ── 6c. Surface Parking Lots with Stall Lines, Lamps, Idle Cars & 4 Hero Gold-Halo Spots ──
+  const lotCanvas = document.createElement('canvas');
+  lotCanvas.width = 256;
+  lotCanvas.height = 192;
+  const pctx = lotCanvas.getContext('2d')!;
+  pctx.fillStyle = '#262c35';
+  pctx.fillRect(0, 0, 256, 192);
+  // Subtle aggregate grain
+  for (let i = 0; i < 400; i++) {
+    pctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.09)';
+    pctx.fillRect((i * 47) % 256, (i * 83) % 192, 3, 3);
+  }
+  // Crisp outer perimeter border + two opposing rows of parking stalls separated by drive aisle
+  pctx.strokeStyle = '#eab308';
+  pctx.lineWidth = 5;
+  pctx.strokeRect(6, 6, 244, 180);
+  pctx.fillStyle = '#f1f5f9';
+  for (let sx = 12; sx <= 244; sx += 38) {
+    pctx.fillRect(sx, 8, 3, 58);
+    pctx.fillRect(sx, 126, 3, 58);
+  }
+  const lotTex = configureTex(new THREE.CanvasTexture(lotCanvas), maxAniso);
+  const lotMat = new THREE.MeshStandardMaterial({ map: lotTex, roughness: 0.9 });
+  const parkedCarSpots: ParkedCarSpot[] = [];
+  const heroParkingSpots: HeroParkingSpot[] = [];
+  const parkingLots: ParkingLotSummary[] = [];
+
+  const lotNames = [
+    'Harbourfront Green P Lot',
+    'Union Station Plaza Lot',
+    'King West Courtyard Lot',
+    'Bay Financial Surface Lot',
+    'Queens Quay West Lot',
+    'St. Lawrence Market Lot',
+    'Spadina Commons Lot',
+    'Entertainment District Lot',
+  ];
+
+  // Guarantee 4 prime lots around downtown first, then scatter up to 60 lots filling open spaces!
+  const lotCols = 18;
+  const lotRows = 14;
+  for (let gx = 0; gx < lotCols && parkingLots.length < 62; gx++) {
+    for (let gz = 0; gz < lotRows && parkingLots.length < 62; gz++) {
+      const seed = gx * 97 + gz * 53 + 11;
+      const cx = -860 + (gx / (lotCols - 1)) * 1720 + (infillRng(seed) - 0.5) * 18;
+      const cz = -780 + (gz / (lotRows - 1)) * 1120 + (infillRng(seed + 1) - 0.5) * 16;
+      const lotW = 28;
+      const lotD = 20;
+      const rect: PlacedRect = {
+        minX: cx - lotW * 0.5,
+        maxX: cx + lotW * 0.5,
+        minZ: cz - lotD * 0.5,
+        maxZ: cz + lotD * 0.5,
+        cx,
+        cz,
+        r: Math.hypot(lotW, lotD) * 0.5,
+      };
+      if (!canPlaceBuildingRect(rect, 2.2)) continue;
+
+      const yaw = Math.floor(infillRng(seed + 2) * 2) === 0 ? -0.31 : 0;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.12, lotD), lotMat);
+      pad.position.set(cx, 0.48, cz);
+      pad.rotation.y = yaw;
+      group.add(pad);
+
+      // Subtle lot light pole at corner
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 6), poleMat);
+      lamp.position.set(cx + cosY * (lotW * 0.44), 3.05, cz - sinY * (lotW * 0.44));
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampGlow);
+      bulb.position.set(cx + cosY * (lotW * 0.44), 5.7, cz - sinY * (lotW * 0.44));
+      group.add(lamp, bulb);
+
+      const lotIdx = parkingLots.length;
+      const lotLabel = lotNames[lotIdx % lotNames.length];
+      let stallsUsed = 0;
+
+      // Place idle parked cars cleanly inside opposing rows (leave 1 open stall in first 4 lots for Hero Cars!)
+      for (const rowSide of [-1, 1] as const) {
+        const localZ = rowSide * 6.0;
+        for (let s = -2; s <= 2; s++) {
+          const localX = s * 4.4;
+          const wx = cx + localX * cosY + localZ * sinY;
+          const wz = cz - localX * sinY + localZ * cosY;
+          const carYaw = yaw + (rowSide > 0 ? Math.PI : 0);
+
+          if (
+            heroParkingSpots.length < 4 &&
+            lotIdx < 8 &&
+            rowSide === 1 &&
+            s === 0 &&
+            Math.hypot(cx, cz - 140) < 620
+          ) {
+            heroParkingSpots.push({ lotName: lotLabel, x: wx, y: 0.56, z: wz, yaw: carYaw });
+            stallsUsed++;
+            continue;
+          }
+          // Skip ~22% of stalls so lots feel realistically lived-in, never rigidly cloned
+          if (infillRng(seed + s * 13 + rowSide * 7) < 0.22) continue;
+          parkedCarSpots.push({ x: wx, y: 0.54, z: wz, yaw: carYaw });
+          stallsUsed++;
+        }
+      }
+
+      parkingLots.push({ name: lotLabel, x: cx, z: cz, stalls: stallsUsed });
+      placedBuildings.push(rect);
+    }
+  }
+
+  // Fallback hero spots near downtown avenues if fewer than 4 lots landed inside inner core
+  while (heroParkingSpots.length < 4 && groundCorridors.length > 0) {
+    const c = groundCorridors[(heroParkingSpots.length * 9 + 5) % groundCorridors.length];
+    const mx = (c.ax + c.bx) * 0.5;
+    const mz = (c.az + c.bz) * 0.5;
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    heroParkingSpots.push({
+      lotName: 'Downtown Curb Spot',
+      x: mx + (-dz / len) * (c.halfW * 0.48),
+      y: 0.62,
+      z: mz + (dx / len) * (c.halfW * 0.48),
+      yaw: Math.atan2(dx, dz),
+    });
+  }
+
+  const parkedCarsRig = buildParkedCarsInstanced(parkedCarSpots);
+  group.add(parkedCarsRig.group);
+
+  // ── 6d. Lush Downtown Pocket Parks (paths, benches, fountain plazas, eliminating ALL empty space!) ──
+  const pathMat = new THREE.MeshStandardMaterial({ color: '#c8bfb0', roughness: 0.9 });
+  const benchMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.85 });
+  const parkFountainWater = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.14, metalness: 0.35 });
+  const parkTreeExtras: Array<[number, number, number]> = [];
+  let parkCount = 0;
+
+  for (let gx = 0; gx < 14 && parkCount < 36; gx++) {
+    for (let gz = 0; gz < 12 && parkCount < 36; gz++) {
+      const seed = gx * 61 + gz * 89 + 7;
+      const cx = -820 + (gx / 13) * 1640 + (infillRng(seed) - 0.5) * 16;
+      const cz = -760 + (gz / 11) * 1080 + (infillRng(seed + 1) - 0.5) * 16;
+      const rect: PlacedRect = {
+        minX: cx - 14,
+        maxX: cx + 14,
+        minZ: cz - 12,
+        maxZ: cz + 12,
+        cx,
+        cz,
+        r: 18,
+      };
+      if (!canPlaceBuildingRect(rect, 1.5)) continue;
+
+      // Cross paved walkways + central stone plaza / fountain ring
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(24, 0.08, 2.4), pathMat);
+      p1.position.set(cx, 0.46, cz);
+      const p2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 20), pathMat);
+      p2.position.set(cx, 0.46, cz);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 0.38, 16), stoneMat);
+      ring.position.set(cx, 0.62, cz);
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.25, 16), parkFountainWater);
+      water.position.set(cx, 0.72, cz);
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.48, 0.65), benchMat);
+      b1.position.set(cx + 5.2, 0.68, cz + 2.8);
+      const b2 = b1.clone();
+      b2.position.set(cx - 5.2, 0.68, cz - 2.8);
+      group.add(p1, p2, ring, water, b1, b2);
+
+      // Grove of 6 lush park trees per pocket park
+      for (let t = 0; t < 6; t++) {
+        const ang = (t / 6) * Math.PI * 2 + infillRng(seed + t) * 0.4;
+        const rad = 6.8 + infillRng(seed + t + 9) * 3.8;
+        parkTreeExtras.push([cx + Math.cos(ang) * rad, cz + Math.sin(ang) * rad, 0.9 + infillRng(seed + t * 3) * 0.45]);
+      }
+
+      placedBuildings.push(rect);
+      parkCount++;
     }
   }
 
@@ -1401,9 +1619,9 @@ export function buildCityMeshes(params: {
     group.add(sg);
   });
 
-  // ── 8. Multi-part Instanced Boulevard Trees STRICTLY on Sidewalk Edges (NEVER on Roads!) ──
-  const treeSpots: Array<[number, number, number]> = [];
-  for (let i = 0; i < groundCorridors.length && treeSpots.length < 420; i += 1) {
+  // ── 8. Multi-part Instanced Boulevard & Park Trees (900+ lush trees filling empty spaces!) ──
+  const treeSpots: Array<[number, number, number]> = [...parkTreeExtras];
+  for (let i = 0; i < groundCorridors.length && treeSpots.length < 950; i += 1) {
     const c = groundCorridors[i];
     const len = Math.hypot(c.bx - c.ax, c.bz - c.az);
     if (len < 16) continue;
@@ -1416,11 +1634,11 @@ export function buildCityMeshes(params: {
     const tz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 3.4);
     if (tz > lakeOntarioShoreZ(tx) - 10) continue;
     if (!isSafeSidewalkPoint(tx, tz, groundCorridors, params.intersections, 1.5)) continue;
-    if (treeSpots.some(([ox, oz]) => Math.hypot(tx - ox, tz - oz) < 14)) continue;
-    if (placedBuildings.some((b) => tx > b.minX - 2.2 && tx < b.maxX + 2.2 && tz > b.minZ - 2.2 && tz < b.maxZ + 2.2)) {
+    if (treeSpots.some(([ox, oz]) => Math.hypot(tx - ox, tz - oz) < 11)) continue;
+    if (placedBuildings.some((b) => tx > b.minX - 2.0 && tx < b.maxX + 2.0 && tz > b.minZ - 2.0 && tz < b.maxZ + 2.0)) {
       continue;
     }
-    treeSpots.push([tx, tz, 0.85 + infillRng(i * 17) * 0.45]);
+    treeSpots.push([tx, tz, 0.85 + infillRng(i * 17) * 0.5]);
   }
   if (treeSpots.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
@@ -1615,5 +1833,14 @@ export function buildCityMeshes(params: {
     },
   };
 
-  return { group, facadeMats, crowdRig };
+  return {
+    group,
+    facadeMats,
+    crowdRig,
+    heroParkingSpots,
+    parkingLots,
+    dispose() {
+      parkedCarsRig.dispose();
+    },
+  };
 }

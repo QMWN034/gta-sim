@@ -245,30 +245,30 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   lakeGroup.rotation.y = -shoreAngle;
   group.add(lakeGroup);
 
-  // ── Elevated GO Transit Lakeshore Rail Corridor (Union Station East-West!) ──
-  const railDeckY = 4.6;
+  // ── Elevated GO Transit Lakeshore Rail Corridor (clean overpass clearance at y=6.2m!) ──
+  const railDeckY = 6.2;
   const viaductMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.86 });
   const ballastMat = new THREE.MeshStandardMaterial({ color: '#3b3733', roughness: 0.95 });
   const steelRailMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.88, roughness: 0.24 });
 
-  const viaduct = new THREE.Mesh(new THREE.BoxGeometry(1920, 1.2, 16), viaductMat);
-  viaduct.position.set(0, railDeckY - 0.6, 78);
-  const ballast = new THREE.Mesh(new THREE.BoxGeometry(1920, 0.25, 13.5), ballastMat);
-  ballast.position.set(0, railDeckY + 0.12, 78);
+  const viaduct = new THREE.Mesh(new THREE.BoxGeometry(1920, 1.1, 15.5), viaductMat);
+  viaduct.position.set(0, railDeckY - 0.55, 78);
+  const ballast = new THREE.Mesh(new THREE.BoxGeometry(1920, 0.22, 13.0), ballastMat);
+  ballast.position.set(0, railDeckY + 0.11, 78);
   group.add(viaduct, ballast);
 
   // Twin track pairs (Eastbound track z=81.5, Westbound track z=74.5)
   for (const trackZ of [74.5, 81.5]) {
     for (const off of [-0.72, 0.72]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(1920, 0.12, 0.14), steelRailMat);
-      rail.position.set(0, railDeckY + 0.3, trackZ + off);
+      rail.position.set(0, railDeckY + 0.28, trackZ + off);
       group.add(rail);
     }
   }
-  // Concrete support piers along the rail viaduct
-  for (let x = -880; x <= 880; x += 64) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.2, railDeckY - 0.4, 11.5), viaductMat);
-    pier.position.set(x, (railDeckY - 0.4) * 0.5, 78);
+  // Wide-span concrete support piers (spaced 88m apart to clear major avenues)
+  for (let x = -880; x <= 880; x += 88) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.0, railDeckY - 0.6, 10.2), viaductMat);
+    pier.position.set(x, (railDeckY - 0.6) * 0.5, 78);
     group.add(pier);
   }
 

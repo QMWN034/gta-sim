@@ -1,30 +1,31 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0b0e13;
-  --foreground: #f4f4f5;
+  --background: #0a0f17;
+  --foreground: #f4f7fb;
   --ttc-red: #da291c;
-  --ontario-green: #006b54;
-  --signal-amber: #e5a00d;
-  --font-georgia: Georgia, "Times New Roman", Cambria, Times, serif;
+  --ontario-green: #007a5e;
+  --signal-amber: #f59e0b;
+  --lake-blue: #0ea5e9;
+  --bike-green: #15803d;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-display: Georgia, "Times New Roman", serif;
-  --font-sans: Georgia, "Times New Roman", serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: var(--font-chakra), "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 }
 
 html,
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Georgia, "Times New Roman", Cambria, Times, serif;
+  font-family: var(--font-jakarta), "Segoe UI", system-ui, sans-serif;
   overflow: hidden;
 }
 
 .font-display {
-  font-family: Georgia, "Times New Roman", Cambria, Times, serif;
+  font-family: var(--font-chakra), "Segoe UI", system-ui, sans-serif;
 }
