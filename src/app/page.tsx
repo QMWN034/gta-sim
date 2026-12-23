@@ -23,6 +23,7 @@ import {
 } from '@/scene/cityBuilder';
 import { buildTorontoDistrict, lakeOntarioShoreZ } from '@/scene/torontoDistrict';
 import { buildTrafficCrowd, type TrafficCrowdSystem } from '@/scene/trafficCrowd';
+import { buildStoreInterior, INTERIOR_ORIGIN_Y } from '@/scene/storeInterior';
 import { createSkyAtmosphere, getSunDirection } from '@/scene/skyAtmosphere';
 import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
 import {
@@ -60,12 +61,10 @@ import {
   type PedStoryNode,
   type StoryChoice,
 } from '@/sim/accidentStory';
-import voicePack from '@/config/voicePack.json';
 import {
   createTorontoNpcProfile,
   playCarHorn,
   playTorontoSfx,
-  playTorontoVoice,
   type DialogueOption,
   type TorontoNpcProfile,
 } from '@/sim/torontoSocial';
@@ -207,8 +206,7 @@ export default function Home() {
     detail?: string;
     tone: 'neutral' | 'warn' | 'good';
   } | null>(null);
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(voicePack.selectedVoiceId);
-  const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
+  const [trafficDensity, setTrafficDensity] = useState<number>(0.6);
   const [contextLost, setContextLost] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -247,7 +245,8 @@ export default function Home() {
   const boostTimerRef = useRef<number>(0);
   const gigSeedRef = useRef<number>(1);
   const impoundRef = useRef<number>(impoundSec);
-  const voiceRef = useRef<string>(selectedVoiceId);
+  const trafficDensityRef = useRef<number>(trafficDensity);
+  const clearGraceRef = useRef<number>(0);
   const minimapVisibleRef = useRef<boolean>(showMinimap);
   const loadingRef = useRef<boolean>(isLoading);
   const accidentSettingsRef = useRef<AccidentSettings>(accidentSettings);
@@ -259,6 +258,7 @@ export default function Home() {
   const onShiftRef = useRef<boolean>(onShift);
   const nearbyPersonalCarRef = useRef<{ id: VehicleId; label: string } | null>(nearbyPersonalCar);
   const repaintPersonalCarRef = useRef<(id: VehicleId, hex: string) => void>(() => {});
+  const setTrafficDensityFnRef = useRef<(level: number) => void>(() => {});
   const autoAssignTimerRef = useRef<number>(0);
   const assignDeliveryRef = useRef<() => void>(() => {});
   const boardPersonalCarRef = useRef<() => void>(() => {});
@@ -302,8 +302,9 @@ export default function Home() {
     impoundRef.current = impoundSec;
   }, [impoundSec]);
   useEffect(() => {
-    voiceRef.current = selectedVoiceId;
-  }, [selectedVoiceId]);
+    trafficDensityRef.current = trafficDensity;
+    setTrafficDensityFnRef.current(trafficDensity);
+  }, [trafficDensity]);
   useEffect(() => {
     minimapVisibleRef.current = showMinimap;
   }, [showMinimap]);
@@ -350,10 +351,10 @@ export default function Home() {
       setDemerits((prev) => {
         const next = Math.max(0, Math.min(15, prev + delta));
         if (next >= 15 && impoundRef.current <= 0) {
-          setImpoundSec(60);
-          impoundRef.current = 60;
+          setImpoundSec(10);
+          impoundRef.current = 10;
           setStreak(0);
-          showToast('VEHICLE IMPOUNDED', '15 demerit points — walk or take the TTC for 60s', 'warn');
+          showToast('VEHICLE IMPOUNDED', '10s hold · Browse Phone [P] or chat with locals', 'warn');
           return 0;
         }
         if (delta > 0) {
@@ -373,7 +374,6 @@ export default function Home() {
       if (opt.demeritDelta !== 0) addDemerits(opt.demeritDelta, 'Street Altercation');
       const speaker = activeNpcRef.current?.name ?? 'Torontoman';
       showSubtitle(speaker, opt.reply);
-      void playTorontoVoice(opt.reply, voiceRef.current);
     },
     [addDemerits, showSubtitle]
   );
@@ -604,6 +604,24 @@ export default function Home() {
     const district = buildTorontoDistrict();
     scene.add(district.group);
 
+    // Enterable single-context 3D storefront interior room (lives cleanly at y = -180)
+    const storeInterior = buildStoreInterior();
+    scene.add(storeInterior.group);
+
+    const interiorHuman = buildArticulatedHuman({
+      jacketColor: '#1d4ed8',
+      pantsColor: '#18181b',
+      hatColor: '#0f172a',
+      isPlayer: true,
+    });
+    interiorHuman.root.position.set(0, INTERIOR_ORIGIN_Y, 2.8);
+    interiorHuman.root.visible = false;
+    scene.add(interiorHuman.root);
+    let insideStoreId: string | null = null;
+    let inX = 0;
+    let inZ = 2.8;
+    let inYaw = Math.PI;
+
     const carAnchor = new THREE.Group();
     scene.add(carAnchor);
 
@@ -661,6 +679,20 @@ export default function Home() {
           isCurrent: modeRef.current === 'driving' && currentVehicleId === pc.id,
         }))
       );
+    };
+
+    const parkCurrentCar = () => {
+      const parked = personalCars.find((pc) => pc.id === currentVehicleId);
+      if (parked) {
+        parked.x = carX;
+        parked.y = carY;
+        parked.z = carZ;
+        parked.yaw = carYaw;
+        parked.rig.root.position.set(carX, carY, carZ);
+        parked.rig.root.rotation.y = carYaw;
+        parked.rig.root.visible = true;
+      }
+      carAnchor.visible = false;
     };
 
     // Toronto Police Pursuit Cruiser with flashing red/blue lightbar
@@ -1034,6 +1066,10 @@ export default function Home() {
           vehicleCount: 2400,
           bikeCount: 240,
         });
+        trafficCrowd.setDensity(trafficDensityRef.current);
+        setTrafficDensityFnRef.current = (level: number) => {
+          trafficCrowd?.setDensity(level);
+        };
         scene.add(trafficCrowd.group);
 
         if (!isSoftwareGl) {
@@ -1059,7 +1095,6 @@ export default function Home() {
       if (e.key === 'Escape') {
         setActiveNpc(null);
         setOpenStore(null);
-        setShowVoiceDrawer(false);
         setShowRulesDrawer(false);
         setPhoneOpen(false);
         return;
@@ -1078,7 +1113,6 @@ export default function Home() {
       if (k === 'p') setPhoneOpen((prev) => !prev);
       if (k === 'c') setCamIdx((prev) => (prev + 1) % CAMERA_MODES.length);
       if (k === 'm') setShowMinimap((prev) => !prev);
-      if (k === 'v') setShowVoiceDrawer((prev) => !prev);
       if (k === 'h') actionQueueRef.current.push('horn');
       if (k === 'r' && modeRef.current === 'driving') void playTorontoSfx('rev');
       if (k === 'f') actionQueueRef.current.push('toggleFoot');
@@ -1353,16 +1387,80 @@ export default function Home() {
       if (ambientVoiceCooldown > 0) ambientVoiceCooldown -= dt;
       if (hitCooldown > 0) hitCooldown -= dt;
       if (pedHitCooldown > 0) pedHitCooldown -= dt;
+      if (clearGraceRef.current > 0) clearGraceRef.current = Math.max(0, clearGraceRef.current - dt);
       if (boostTimerRef.current > 0) boostTimerRef.current = Math.max(0, boostTimerRef.current - dt);
 
-      // Force player out of car if impounded
+      // Force player out of car cleanly if impounded (and ALWAYS park the personal car at this exact spot!)
       if (impoundRef.current > 0 && modeRef.current === 'driving') {
-        footX = carX + 2.6;
-        footZ = carZ;
+        parkCurrentCar();
+        footX = carX + Math.cos(carYaw) * 2.8;
+        footZ = carZ - Math.sin(carYaw) * 2.8;
         footY = carY;
+        footYaw = carYaw;
+        speed = 0;
         playerHuman.root.visible = true;
         setMode('foot');
         modeRef.current = 'foot';
+        syncPersonalCarsState();
+      }
+
+      // Sync enterable 3D Store Interior visibility & walkable camera
+      const activeStore = openStoreRef.current;
+      if (activeStore && insideStoreId !== activeStore.id) {
+        insideStoreId = activeStore.id;
+        storeInterior.applyTheme(activeStore);
+        storeInterior.group.visible = true;
+        inX = 0;
+        inZ = 2.8;
+        inYaw = Math.PI;
+        interiorHuman.root.position.set(inX, INTERIOR_ORIGIN_Y, inZ);
+        interiorHuman.root.rotation.y = inYaw;
+        interiorHuman.root.visible = true;
+      } else if (!activeStore && insideStoreId !== null) {
+        insideStoreId = null;
+        storeInterior.group.visible = false;
+        interiorHuman.root.visible = false;
+      }
+
+      if (activeStore) {
+        const moveF =
+          (keys.has('w') || keys.has('arrowup') ? 1 : 0) -
+          (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+        const turn =
+          (keys.has('a') || keys.has('arrowleft') ? 1 : 0) -
+          (keys.has('d') || keys.has('arrowright') ? 1 : 0);
+        inYaw += turn * 2.6 * dt;
+        const walkV = moveF * 4.8;
+        inX = Math.max(
+          storeInterior.bounds.minX,
+          Math.min(storeInterior.bounds.maxX, inX + Math.sin(inYaw) * walkV * dt)
+        );
+        inZ = Math.max(
+          storeInterior.bounds.minZ,
+          Math.min(storeInterior.bounds.maxZ, inZ + Math.cos(inYaw) * walkV * dt)
+        );
+        interiorHuman.root.position.set(inX, INTERIOR_ORIGIN_Y, inZ);
+        interiorHuman.root.rotation.y = inYaw;
+        interiorHuman.animate(dt, Math.abs(walkV), 'none', 0);
+
+        // Walking into the glowing green EXIT door steps you cleanly back outside
+        if (Math.hypot(inX - storeInterior.exitDoor.x, inZ - storeInterior.exitDoor.z) < 0.95 && moveF > 0) {
+          setOpenStore(null);
+          openStoreRef.current = null;
+        }
+
+        // Smooth interior follow camera pointing toward counter/menu board
+        camera.position.set(
+          THREE.MathUtils.damp(camera.position.x, inX * 0.55, 7, dt),
+          THREE.MathUtils.damp(camera.position.y, INTERIOR_ORIGIN_Y + 2.85, 7, dt),
+          THREE.MathUtils.damp(camera.position.z, Math.min(5.6, inZ + 3.6), 7, dt)
+        );
+        camera.lookAt(inX * 0.4, INTERIOR_ORIGIN_Y + 1.85, -3.4);
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) afterDraw(tick);
+        else rafId = requestAnimationFrame(tick);
+        return;
       }
 
       // Swap vehicle mesh or repaint seamlessly from Garage
@@ -1499,29 +1597,34 @@ export default function Home() {
       }
 
       // ── Update NPC Traffic Cars (bidirectional Canadian LHD lanes + stopping at red lights!) ──
+      const heroTrafficActive = Math.max(2, Math.round(traffic.length * trafficDensityRef.current));
+      const heroSpeedFactor =
+        trafficDensityRef.current >= 0.85 ? 0.34 : trafficDensityRef.current >= 0.45 ? 0.92 : 1.18;
       for (let i = 0; i < traffic.length; i++) {
         const tr = traffic[i];
+        tr.rig.root.visible = i < heroTrafficActive;
+        if (i >= heroTrafficActive) continue;
         const c = tr.corridor;
         const dx = c.bx - c.ax;
         const dz = c.bz - c.az;
         const segLen = Math.hypot(dx, dz) || 1;
         const axis = axisOfVector(dx, dz);
 
-        let targetSpeed = tr.maxSpeed;
+        let targetSpeed = tr.maxSpeed * heroSpeedFactor;
 
         // Check signal at approaching end of ground segment
         if (!tr.isHighway) {
-          if (tr.dir === 1 && c.endIntersection !== undefined && tr.t > 0.55 && tr.t < 0.94) {
+          if (tr.dir === 1 && c.endIntersection !== undefined && tr.t > 0.72 && tr.t < 0.95) {
             const st = getDirectionSignal(c.endIntersection, elapsedSec, axis);
             if (st.isStopSign) {
-              if (tr.t > 0.72 && tr.t < 0.85) targetSpeed = 1.6;
+              if (tr.t > 0.78 && tr.t < 0.89) targetSpeed = 1.6;
             } else if (st.through !== 'green') {
               targetSpeed = 0;
             }
-          } else if (tr.dir === -1 && c.startIntersection !== undefined && tr.t < 0.45 && tr.t > 0.06) {
+          } else if (tr.dir === -1 && c.startIntersection !== undefined && tr.t < 0.28 && tr.t > 0.05) {
             const st = getDirectionSignal(c.startIntersection, elapsedSec, axis);
             if (st.isStopSign) {
-              if (tr.t < 0.28 && tr.t > 0.15) targetSpeed = 1.6;
+              if (tr.t < 0.22 && tr.t > 0.11) targetSpeed = 1.6;
             } else if (st.through !== 'green') {
               targetSpeed = 0;
             }
@@ -1529,13 +1632,14 @@ export default function Home() {
         }
 
         // Simple lane headway check so cars don't stack inside the car directly ahead
-        for (let j = 0; j < traffic.length; j += 2) {
+        const desiredGap = trafficDensityRef.current >= 0.85 ? 7.8 : 10.2;
+        for (let j = 0; j < heroTrafficActive; j += 2) {
           if (i === j) continue;
           const other = traffic[j];
           if (other.corridor.id !== c.id || other.dir !== tr.dir) continue;
           const aheadGap = (other.t - tr.t) * tr.dir * segLen;
-          if (aheadGap > 0 && aheadGap < 11) {
-            targetSpeed = Math.min(targetSpeed, other.speed * 0.6);
+          if (aheadGap > 0 && aheadGap < desiredGap) {
+            targetSpeed = Math.min(targetSpeed, other.speed * 0.65);
             break;
           }
         }
@@ -1648,16 +1752,7 @@ export default function Home() {
             syncPersonalCarsState();
           } else if (modeRef.current === 'driving') {
             // Park current personal car cleanly right where you stepped out with its gold halo!
-            const parked = personalCars.find((pc) => pc.id === currentVehicleId);
-            if (parked) {
-              parked.x = carX;
-              parked.y = carY;
-              parked.z = carZ;
-              parked.yaw = carYaw;
-              parked.rig.root.position.set(carX, carY, carZ);
-              parked.rig.root.rotation.y = carYaw;
-              parked.rig.root.visible = true;
-            }
+            parkCurrentCar();
             footX = carX + Math.cos(carYaw) * 2.8;
             footZ = carZ - Math.sin(carYaw) * 2.8;
             footY = carY;
@@ -1670,7 +1765,7 @@ export default function Home() {
             const nearTtc = findNearestTtc(footX, footZ, 16);
             // Check nearest of the 4 gold-halo personal cars first!
             let nearPersonal: PersonalCarActor | null = null;
-            let bestCarD = 8.5;
+            let bestCarD = 9.0;
             for (const pc of personalCars) {
               const d = Math.hypot(footX - pc.x, footZ - pc.z);
               if (d < bestCarD) {
@@ -1680,7 +1775,11 @@ export default function Home() {
             }
             if (nearPersonal) {
               if (impoundRef.current > 0) {
-                showToastRef.current('CAR IMPOUNDED', `${impoundRef.current}s remaining · Walk or ride TTC`, 'warn');
+                showToastRef.current(
+                  'CAR IMPOUNDED',
+                  `${impoundRef.current}s left · Use Phone [P] or chat`,
+                  'warn'
+                );
               } else {
                 currentVehicleId = nearPersonal.id;
                 currentPaint = nearPersonal.color;
@@ -1691,6 +1790,7 @@ export default function Home() {
                 carAnchor.remove(carRig.root);
                 carRig = buildDetailedVehicle(PLAYER_VEHICLES[currentVehicleId], false, currentPaint);
                 carAnchor.add(carRig.root);
+                carAnchor.visible = true;
                 carX = nearPersonal.x;
                 carY = nearPersonal.y;
                 carZ = nearPersonal.z;
@@ -1706,7 +1806,7 @@ export default function Home() {
                 syncPersonalCarsState();
                 showToastRef.current(
                   `DRIVING ${PLAYER_VEHICLES[currentVehicleId].label.toUpperCase()}`,
-                  'Open Phone [P] for Delivery Job & Cars',
+                  'Open Phone [P] for Delivery Job & Traffic',
                   'good'
                 );
               }
@@ -1721,7 +1821,12 @@ export default function Home() {
             }
           }
         } else if (act === 'talk') {
-          if (nearbyStoreRef.current && !openStoreRef.current) {
+          if (openStoreRef.current) {
+            setOpenStore(null);
+            openStoreRef.current = null;
+            continue;
+          }
+          if (nearbyStoreRef.current) {
             setOpenStore(nearbyStoreRef.current);
             setActiveNpc(null);
             continue;
@@ -1732,7 +1837,6 @@ export default function Home() {
           if (near) {
             setActiveNpc(near.profile);
             showSubtitleRef.current(near.profile.name, near.profile.greeting);
-            void playTorontoVoice(near.profile.greeting, voiceRef.current);
           }
         } else if (act === 'jab' || act === 'hook' || act === 'kick') {
           activeMove = act;
@@ -1901,14 +2005,20 @@ export default function Home() {
         }
 
         // ── Accident Detection: Vehicle Hit (-20 Respect + Police Pursuit) & Ped Help Story ──
-        if (accidentSettingsRef.current.enabled && !pedStoryRef.current && !loadingRef.current) {
-          if (hitCooldown <= 0 && Math.abs(speed) > 4.5) {
-            let hitCar = Boolean(trafficCrowd?.checkPlayerHit(nextX, carY, nextZ, 2.75));
+        if (
+          accidentSettingsRef.current.enabled &&
+          clearGraceRef.current <= 0 &&
+          !pedStoryRef.current &&
+          !loadingRef.current
+        ) {
+          if (hitCooldown <= 0 && Math.abs(speed) > 5.0) {
+            let hitCar = Boolean(trafficCrowd?.checkPlayerHit(nextX, carY, nextZ, 2.38));
             if (!hitCar) {
-              for (let ti = 0; ti < traffic.length; ti++) {
+              for (let ti = 0; ti < heroTrafficActive; ti++) {
+                if (!traffic[ti].rig.root.visible) continue;
                 const tPos = traffic[ti].rig.root.position;
                 if (Math.abs(tPos.y - carY) > 3.0) continue;
-                if (Math.hypot(tPos.x - nextX, tPos.z - nextZ) < 2.85) {
+                if (Math.hypot(tPos.x - nextX, tPos.z - nextZ) < 2.45) {
                   hitCar = true;
                   break;
                 }
@@ -2011,7 +2121,6 @@ export default function Home() {
           ambientVoiceCooldown = 8.0;
           p.spokenRecently = 25;
           showSubtitleRef.current(p.profile.name, p.profile.ambientLine);
-          void playTorontoVoice(p.profile.ambientLine, voiceRef.current);
         }
 
         if (p.hostile && modeRef.current === 'foot') {
@@ -2329,6 +2438,7 @@ export default function Home() {
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       trafficCrowd?.dispose();
+      storeInterior.dispose();
       cityDispose?.();
       carHaloGeo.dispose();
       carHaloMat.dispose();
@@ -2422,7 +2532,9 @@ export default function Home() {
         toast={policeActive ? null : toast}
         onTogglePhone={() => setPhoneOpen((v) => !v)}
         phoneOpen={phoneOpen}
-        onToggleVoices={() => setShowVoiceDrawer((v) => !v)}
+        trafficDensity={trafficDensity}
+        onChangeTrafficDensity={setTrafficDensity}
+        insideStore={Boolean(openStore)}
       />
 
       <CityPhone
@@ -2431,6 +2543,9 @@ export default function Home() {
         cash={cash}
         respect={respect}
         demerits={demerits}
+        impoundSec={impoundSec}
+        trafficDensity={trafficDensity}
+        onChangeTrafficDensity={setTrafficDensity}
         onShift={onShift}
         onToggleShift={toggleShift}
         deliveriesDone={deliveriesDone}
@@ -2444,7 +2559,6 @@ export default function Home() {
           showToast('GPS SET', `Follow gold beacon to ${label}`, 'neutral');
         }}
         onOpenRules={() => setShowRulesDrawer(true)}
-        onToggleVoices={() => setShowVoiceDrawer((v) => !v)}
         onRevTest={() => void playTorontoSfx('rev')}
         onHornTest={() => actionQueueRef.current.push('horn')}
       />
@@ -2634,7 +2748,8 @@ export default function Home() {
                     impoundRef.current = 0;
                     setImpoundSec(0);
                     clearPoliceChaseRef.current();
-                    showToast('RECORD CLEARED', 'Demerits, impound & pursuit reset', 'good');
+                    clearGraceRef.current = 3.0;
+                    showToast('RECORD CLEARED', 'Walk to your gold-halo car & press F to drive', 'good');
                   }}
                   className="flex-1 bg-amber-500 px-3 py-2 font-bold text-zinc-950 hover:bg-amber-400 cursor-pointer"
                 >
@@ -2656,136 +2771,100 @@ export default function Home() {
         </div>
       )}
 
-      {/* Interactive Ground-Floor Storefront Interior Modal */}
+      {/* Enterable 3D Storefront Docked Counter Panel (keeps 3D interior room visible!) */}
       {openStore && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-white/15 bg-[#0d131d] text-zinc-100 shadow-2xl">
-            <div className="flex items-start justify-between border-b border-white/10 bg-[#131b29] px-5 py-4">
-              <div>
-                <div className="font-display text-2xl font-bold tracking-wide text-white">
-                  {openStore.name}
-                </div>
-                <div className="mt-0.5 text-xs text-zinc-400">
-                  {openStore.street} · {openStore.tagline}
-                </div>
+        <div className="fixed top-20 right-5 z-30 flex max-h-[calc(100vh-140px)] w-[320px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0d131d]/92 text-zinc-100 shadow-2xl backdrop-blur-md">
+          <div className="flex items-start justify-between border-b border-white/10 bg-[#131b29]/90 px-4 py-3.5">
+            <div>
+              <div className="font-display text-xl font-bold tracking-wide text-white">
+                {openStore.name}
               </div>
-              <button
-                type="button"
-                onClick={() => setOpenStore(null)}
-                className="rounded-md px-2 py-1 font-mono text-xs text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
-              >
-                ESC
-              </button>
+              <div className="mt-0.5 text-[11px] text-zinc-400">
+                {openStore.street} · {openStore.tagline}
+              </div>
             </div>
-
-            <div className="p-5">
-              <div className="mb-3 flex items-center justify-between text-xs">
-                <span className="font-mono uppercase tracking-wider text-zinc-400">Menu & Goods</span>
-                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  Wallet: ${cash} CAD
-                </span>
-              </div>
-              <div className="flex flex-col gap-2">
-                {openStore.items.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => buyStoreItem(item)}
-                    className="flex items-center justify-between gap-3 border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-500 hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <div>
-                      <div className="font-display text-base font-semibold text-zinc-100">
-                        {item.name}
-                      </div>
-                      <div className="text-[11px] text-zinc-400">{item.desc}</div>
-                    </div>
-                    <span className="font-mono text-sm font-bold text-[#e5a00d] tabular-nums shrink-0">
-                      ${item.price}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {openStore.gigLabel && openStore.gigPayout && (
-                <div className="mt-4 border-t border-zinc-800 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => acceptGig(openStore)}
-                    className="flex w-full items-center justify-between bg-[#e5a00d] px-4 py-2.5 text-left text-zinc-950 transition-colors hover:bg-amber-400 cursor-pointer"
-                  >
-                    <div>
-                      <div className="font-display text-base font-bold tracking-wide">
-                        {openStore.gigLabel}
-                      </div>
-                      <div className="text-[11px] font-medium text-zinc-900/80">
-                        Delivery Gig · Follow gold beacon
-                      </div>
-                    </div>
-                    <span className="font-mono text-sm font-bold tabular-nums">
-                      +${openStore.gigPayout}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Voice Pack Drawer (clean matte panel, opened from Shortcuts or V) */}
-      {showVoiceDrawer && (
-        <div className="fixed top-20 right-4 z-30 w-76 border border-zinc-800 bg-[#0e1116]/96 p-4 text-xs text-zinc-100 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-            <span className="font-display text-base font-semibold tracking-wide">Toronto Voice Pack</span>
             <button
               type="button"
-              onClick={() => setShowVoiceDrawer(false)}
-              className="px-1.5 py-0.5 text-zinc-400 hover:text-white cursor-pointer"
+              onClick={() => setOpenStore(null)}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-600/35 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Close
+              Exit [E]
             </button>
           </div>
-          <div className="mt-2.5 flex flex-col gap-1.5">
-            {voicePack.voices.map((v) => {
-              const active = selectedVoiceId === v.id;
-              return (
+
+          <div className="overflow-y-auto p-4">
+            <div className="mb-2.5 flex items-center justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-zinc-400">
+                At the Counter
+              </span>
+              <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                ${cash} CAD
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {openStore.items.map((item) => (
                 <button
-                  key={v.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedVoiceId(v.id);
-                    voiceRef.current = v.id;
-                    void playTorontoVoice('Nyeah eh crodie, voice pack locked in!', v.id);
-                  }}
-                  className={`flex items-center justify-between border px-3 py-2 text-left transition-colors cursor-pointer ${
-                    active
-                      ? 'border-zinc-200 bg-zinc-800 text-white'
-                      : 'border-zinc-800 bg-zinc-900/50 text-zinc-300 hover:bg-zinc-800/60'
-                  }`}
+                  onClick={() => buyStoreItem(item)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-zinc-900/75 px-3 py-2.5 text-left transition-colors hover:border-amber-400/60 hover:bg-zinc-800/80 cursor-pointer"
                 >
-                  <span>{v.label}</span>
-                  <span className="font-mono text-[10px] text-zinc-400">{active ? 'Active' : 'Test'}</span>
+                  <div>
+                    <div className="font-display text-sm font-semibold text-zinc-100">
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-zinc-400">{item.desc}</div>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-amber-400 tabular-nums shrink-0">
+                    ${item.price}
+                  </span>
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            {openStore.gigLabel && openStore.gigPayout && (
+              <div className="mt-3.5 border-t border-white/10 pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => acceptGig(openStore)}
+                  className="flex w-full items-center justify-between rounded-xl bg-amber-500 px-3.5 py-2.5 text-left text-zinc-950 transition-colors hover:bg-amber-400 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-display text-sm font-bold tracking-wide">
+                      {openStore.gigLabel}
+                    </div>
+                    <div className="text-[11px] font-medium text-zinc-900/80">
+                      Delivery Gig · Follow gold beacon
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm font-bold tabular-nums">
+                    +${openStore.gigPayout}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            <div className="mt-3 text-center text-[10px] text-zinc-500">
+              Walk with WASD · Step through EXIT door or press E
+            </div>
           </div>
         </div>
       )}
 
-      {/* Clean Subtitle Bar */}
+      {/* Clean Subtitle Bar (subtitles only — no TTS voices) */}
       {subtitle && (
-        <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 max-w-lg -translate-x-1/2 bg-[#0b0e13]/90 px-4 py-2 text-center text-sm text-zinc-100 shadow-lg">
-          <span className="mr-2 font-display font-semibold tracking-wide text-[#e5a00d]">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-30 max-w-lg -translate-x-1/2 rounded-xl border border-white/10 bg-[#0b0e13]/92 px-4 py-2 text-center text-sm text-zinc-100 shadow-lg backdrop-blur-sm">
+          <span className="mr-2 font-display font-semibold tracking-wide text-amber-400">
             {subtitle.speaker}
           </span>
           <span>“{subtitle.text}”</span>
         </div>
       )}
 
-      {/* Clean Street Conversation Card */}
+      {/* Clean Street Conversation Card (positioned above speedometer) */}
       {activeNpc && (
-        <div className="fixed bottom-24 right-4 z-30 w-80 border border-zinc-800 bg-[#0e1116]/96 p-4 text-sm text-zinc-100 shadow-2xl">
-          <div className="flex items-start justify-between border-b border-zinc-800 pb-2">
+        <div className="fixed bottom-28 right-5 z-30 w-80 overflow-hidden rounded-2xl border border-white/15 bg-[#0d131d]/95 p-4 text-sm text-zinc-100 shadow-2xl backdrop-blur-md">
+          <div className="flex items-start justify-between border-b border-white/10 pb-2.5">
             <div>
               <div className="font-display text-lg font-semibold leading-tight tracking-wide">{activeNpc.name}</div>
               <div className="text-[11px] text-zinc-400">
@@ -2795,7 +2874,7 @@ export default function Home() {
             <button
               type="button"
               onClick={() => setActiveNpc(null)}
-              className="px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+              className="rounded-md px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
             >
               ESC
             </button>
@@ -2806,10 +2885,10 @@ export default function Home() {
                 key={opt.key}
                 type="button"
                 onClick={() => applyChoice(opt)}
-                className="flex items-center justify-between gap-2 border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-left text-xs hover:border-zinc-600 hover:bg-zinc-800 cursor-pointer"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-left text-xs transition-colors hover:border-amber-400/50 hover:bg-zinc-800 cursor-pointer"
               >
                 <span>
-                  <span className="mr-1.5 font-mono font-semibold text-[#e5a00d]">{opt.key}</span>
+                  <span className="mr-1.5 font-mono font-semibold text-amber-400">{opt.key}</span>
                   {opt.label}
                 </span>
                 <span className={`font-mono text-[11px] tabular-nums shrink-0 ${opt.lifeDelta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>

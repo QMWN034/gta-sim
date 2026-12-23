@@ -219,69 +219,11 @@ export function createTorontoNpcProfile(id: number, streetName: string): Toronto
   };
 }
 
-let activeAudio: HTMLAudioElement | null = null;
-
-export async function playTorontoVoice(text: string, preferredVoiceId?: string) {
-  if (typeof window === 'undefined') return;
-  const chosenId = preferredVoiceId || voicePack.selectedVoiceId;
-  const entry = voicePack.voices.find((v) => v.id === chosenId) ?? voicePack.voices[0];
-
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio = null;
-  }
-
-  // 1. Try ElevenLabs neural TTS route if configured in .env.local
-  try {
-    const res = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voiceId: entry.elevenLabsVoiceId }),
-    });
-    if (res.ok && res.headers.get('content-type')?.includes('audio/')) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      activeAudio = audio;
-      await audio.play();
-      return;
-    }
-  } catch {
-    // Fall through to saved repo sample or Web Speech
-  }
-
-  // 2. Try saved repo sample audio in public/voices/*.mp3 if user dropped files in
-  if (entry.sampleFile) {
-    try {
-      const head = await fetch(entry.sampleFile, { method: 'HEAD' });
-      if (head.ok) {
-        const audio = new Audio(entry.sampleFile);
-        activeAudio = audio;
-        await audio.play();
-        return;
-      }
-    } catch {
-      // Fall through to browser speech
-    }
-  }
-
-  // 3. Browser speech fallback with tuned pitch/rate
-  if ('speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = entry.rate ?? 1.05;
-      utter.pitch = entry.pitch ?? 1.0;
-      const voices = window.speechSynthesis.getVoices();
-      const picked =
-        voices.find((v) => /en[-_](CA|GB)/i.test(v.lang)) ??
-        voices.find((v) => /en/i.test(v.lang));
-      if (picked) utter.voice = picked;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore autoplay blocks until first keypress/click
-    }
-  }
+export async function playTorontoVoice(_text: string, _preferredVoiceId?: string) {
+  // Subtitles-only dialogue per user preference (no synthesized AI voices).
+  void _text;
+  void _preferredVoiceId;
+  void voicePack;
 }
 
 export type TorontoSfxKind = 'rev' | 'crash' | 'hit' | 'ttc_bell';

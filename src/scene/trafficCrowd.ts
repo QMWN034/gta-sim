@@ -31,6 +31,8 @@ export interface TrafficCrowdSystem {
   group: THREE.Group;
   update: (elapsedSec: number, dt: number, player?: PlayerObstacle | null) => void;
   checkPlayerHit: (x: number, y: number, z: number, radius: number) => boolean;
+  setDensity: (level: number) => void;
+  getDensity: () => number;
   count: number;
   bikeCount: number;
   dispose: () => void;
@@ -459,12 +461,31 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
   if (bikeRiderMesh.instanceColor) bikeRiderMesh.instanceColor.needsUpdate = true;
   if (bikes.length > 0) group.add(bikeFrameMesh, bikeWheelsMesh, bikeRiderMesh, bikeHelmetMesh);
 
+  let density = 0.6;
+  let activeCount = Math.max(1, Math.round(cars.length * density));
+  const applyDensityCounts = () => {
+    activeCount = Math.max(0, Math.min(cars.length, Math.round(cars.length * density)));
+    bodyMesh.count = activeCount;
+    cabinMesh.count = activeCount;
+    wheelMesh.count = activeCount;
+    grilleMesh.count = activeCount;
+    headMesh.count = activeCount;
+    tailMesh.count = activeCount;
+  };
+  applyDensityCounts();
+
+  const setDensity = (level: number) => {
+    density = Math.max(0.08, Math.min(1, level));
+    applyDensityCounts();
+  };
+  const getDensity = () => density;
+
   // Spatial 2D grid (cell size 14m) — guarantees O(1) collision & headway checks with ZERO overlaps!
   const CELL = 14;
   const grid = new Map<number, SimCar[]>();
   const hashCell = (cx: number, cz: number) => ((cx + 512) << 11) | (cz + 512);
 
-  const isSpotClear = (wx: number, wy: number, wz: number, self: SimCar, minGap = 6.2) => {
+  const isSpotClear = (wx: number, wy: number, wz: number, self: SimCar, minGap = 4.5) => {
     const minSq = minGap * minGap;
     const gx = Math.floor(wx / CELL);
     const gz = Math.floor(wz / CELL);
@@ -485,12 +506,48 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
     return true;
   };
 
+  // Relocate permanently stuck dead-end cars cleanly to a distant clear corridor (>140m from player)
+  const relocateOutOfSight = (car: SimCar, player?: PlayerObstacle | null) => {
+    const pool = car.isHighway ? highwaySegs : citySegs;
+    if (pool.length === 0) return false;
+    for (let tries = 0; tries < 10; tries++) {
+      const idx = Math.floor(Math.random() * pool.length);
+      const cand = pool[idx];
+      const cdx = cand.bx - cand.ax;
+      const cdz = cand.bz - cand.az;
+      const clen = Math.hypot(cdx, cdz) || 1;
+      if (clen < 14) continue;
+      const dir: 1 | -1 = car.isHighway || cand.oneway ? 1 : Math.random() < 0.5 ? 1 : -1;
+      const t = 0.15 + Math.random() * 0.55;
+      const lOff = car.isHighway ? car.laneOff : cand.oneway ? 0 : cand.halfW * 0.42;
+      const signedOff = lOff * dir;
+      const wx = cand.ax + cdx * t + (-cdz / clen) * signedOff;
+      const wz = cand.az + cdz * t + (cdx / clen) * signedOff;
+      const wy = cand.yStart + (cand.yEnd - cand.yStart) * t;
+      if (player && Math.hypot(player.x - wx, player.z - wz) < 140) continue;
+      if (!isSpotClear(wx, wy, wz, car, 7.0)) continue;
+      car.corridor = cand;
+      car.dir = dir;
+      car.t = t;
+      car.laneOff = lOff;
+      car.speed = car.isHighway ? 10 : 5;
+      car.waitTimer = 0;
+      return true;
+    }
+    return false;
+  };
+
   const update = (elapsedSec: number, dt: number, player?: PlayerObstacle | null) => {
     const stepDt = Math.min(0.05, Math.max(0.001, dt));
     grid.clear();
 
-    // Populate spatial hash grid with every car's current world position
-    for (let i = 0; i < cars.length; i++) {
+    // Dynamic congestion speed factor: Light = breezy, Rush Hour (density >= 0.85) = packed slow crawl!
+    const rushFactor = density >= 0.85 ? 0.34 : density >= 0.5 ? 0.88 : 1.18;
+    const hwRushFactor = density >= 0.85 ? 0.28 : density >= 0.5 ? 0.92 : 1.15;
+    const gapScale = density >= 0.85 ? 0.82 : 1.0;
+
+    // Populate spatial hash grid with every ACTIVE car's current world position
+    for (let i = 0; i < activeCount; i++) {
       const car = cars[i];
       const key = hashCell(Math.floor(car.x / CELL), Math.floor(car.z / CELL));
       let bucket = grid.get(key);
@@ -501,7 +558,7 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
       bucket.push(car);
     }
 
-    for (let i = 0; i < cars.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const car = cars[i];
       const c = car.corridor;
       const dx = c.bx - c.ax;
@@ -511,23 +568,23 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
       const fwdX = Math.sin(car.yaw);
       const fwdZ = Math.cos(car.yaw);
 
-      let targetSpeed = car.maxSpeed;
+      let targetSpeed = car.maxSpeed * (car.isHighway ? hwRushFactor : rushFactor);
       let mustBrake = false;
 
-      // 1) Traffic lights & stop signs at approaching intersection
+      // 1) Traffic lights & stop signs near the stop line (not mid-block!)
       if (!car.isHighway) {
-        if (car.dir === 1 && c.endIntersection !== undefined && car.t > 0.56 && car.t < 0.94) {
+        if (car.dir === 1 && c.endIntersection !== undefined && car.t > 0.72 && car.t < 0.94) {
           const st = getDirectionSignal(c.endIntersection, elapsedSec, axis);
           if (st.isStopSign) {
-            if (car.t > 0.72 && car.t < 0.85) targetSpeed = 1.4;
+            if (car.t > 0.78 && car.t < 0.89) targetSpeed = Math.min(targetSpeed, 1.8);
           } else if (st.through !== 'green') {
             targetSpeed = 0;
             mustBrake = true;
           }
-        } else if (car.dir === -1 && c.startIntersection !== undefined && car.t < 0.44 && car.t > 0.06) {
+        } else if (car.dir === -1 && c.startIntersection !== undefined && car.t < 0.28 && car.t > 0.06) {
           const st = getDirectionSignal(c.startIntersection, elapsedSec, axis);
           if (st.isStopSign) {
-            if (car.t < 0.28 && car.t > 0.15) targetSpeed = 1.4;
+            if (car.t < 0.22 && car.t > 0.11) targetSpeed = Math.min(targetSpeed, 1.8);
           } else if (st.through !== 'green') {
             targetSpeed = 0;
             mustBrake = true;
@@ -540,25 +597,25 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
         const toPx = player.x - car.x;
         const toPz = player.z - car.z;
         const fwdDot = toPx * fwdX + toPz * fwdZ;
-        if (fwdDot > -1.0 && fwdDot < 13.5) {
+        if (fwdDot > -0.6 && fwdDot < 13.0) {
           const latDist = Math.abs(toPx * fwdZ - toPz * fwdX);
-          if (latDist < player.radius + 1.45) {
-            if (fwdDot < 6.8 + player.radius) {
+          if (latDist < player.radius + 1.35) {
+            if (fwdDot < 6.4 + player.radius) {
               targetSpeed = 0;
               mustBrake = true;
             } else {
-              targetSpeed = Math.min(targetSpeed, Math.max(0, (fwdDot - 6.0) * 1.1));
+              targetSpeed = Math.min(targetSpeed, Math.max(0, (fwdDot - 5.8) * 1.15));
               mustBrake = true;
             }
           }
         }
       }
 
-      // 3) Full 2D Spatial-Grid Forward Headway (stops for ANY car ahead, even across junctions!)
+      // 3) Full 2D Spatial-Grid Forward Headway (tighter lateral lane width prevents phantom locks)
       const gx = Math.floor(car.x / CELL);
       const gz = Math.floor(car.z / CELL);
       let closestAhead = Infinity;
-      let leadSpeed = car.maxSpeed;
+      let leadSpeed = targetSpeed;
       for (let ox = -1; ox <= 1; ox++) {
         for (let oz = -1; oz <= 1; oz++) {
           const bucket = grid.get(hashCell(gx + ox, gz + oz));
@@ -570,34 +627,35 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
             const oxD = other.x - car.x;
             const ozD = other.z - car.z;
             const fwd = oxD * fwdX + ozD * fwdZ;
-            if (fwd <= 0.3 || fwd > 12.5) continue;
-            // Ignore cars going opposite direction safely in the other lane
+            if (fwd <= 0.3 || fwd > 11.5) continue;
             const align = fwdX * Math.sin(other.yaw) + fwdZ * Math.cos(other.yaw);
             if (align < -0.35) continue;
             const lat = Math.abs(oxD * fwdZ - ozD * fwdX);
-            if (lat < 2.15 && fwd < closestAhead) {
+            if (lat < 1.85 && fwd < closestAhead) {
               closestAhead = fwd;
               leadSpeed = other.speed;
             }
           }
         }
       }
-      if (closestAhead < 6.4) {
+      const stopGap = 5.6 * gapScale;
+      const slowGap = 10.2 * gapScale;
+      if (closestAhead < stopGap) {
         targetSpeed = 0;
         mustBrake = true;
-      } else if (closestAhead < 11.5) {
-        targetSpeed = Math.min(targetSpeed, Math.max(0, leadSpeed * 0.8));
+      } else if (closestAhead < slowGap) {
+        targetSpeed = Math.min(targetSpeed, Math.max(0.6, leadSpeed * 0.85));
         mustBrake = true;
       }
 
       car.braking = mustBrake;
-      car.speed = THREE.MathUtils.damp(car.speed, targetSpeed, mustBrake ? 6.5 : 2.8, stepDt);
+      car.speed = THREE.MathUtils.damp(car.speed, targetSpeed, mustBrake ? 6.5 : 3.2, stepDt);
       if (car.speed < 0.08 && targetSpeed === 0) car.speed = 0;
 
       const nextT = car.t + ((car.speed * stepDt) / segLen) * car.dir;
 
-      // Transition safely across segments ONLY if the destination spot is actually clear!
-      if (car.dir === 1 && nextT >= 0.99) {
+      // Transition safely across segments whenever spot is clear
+      if (car.dir === 1 && nextT >= 0.985) {
         let transitioned = false;
         if (!car.isHighway && c.nextIds && c.nextIds.length > 0) {
           const startIdx = (i + Math.floor(elapsedSec * 0.25)) % c.nextIds.length;
@@ -610,8 +668,8 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
             const lOff = cand.oneway ? 0 : cand.halfW * 0.42;
             const wx = cand.ax + cdx * 0.04 + (-cdz / clen) * lOff;
             const wz = cand.az + cdz * 0.04 + (cdx / clen) * lOff;
-            if (!isSpotClear(wx, cand.yStart, wz, car, 6.2)) continue;
-            if (player && Math.hypot(player.x - wx, player.z - wz) < 7.0) continue;
+            if (!isSpotClear(wx, cand.yStart, wz, car, 4.4)) continue;
+            if (player && Math.hypot(player.x - wx, player.z - wz) < 6.0) continue;
             car.corridor = cand;
             car.t = 0.04;
             car.laneOff = lOff;
@@ -626,22 +684,28 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
               const cdx = cand.bx - cand.ax;
               const cdz = cand.bz - cand.az;
               const clen = Math.hypot(cdx, cdz) || 1;
-              const wx = cand.ax + cdx * 0.04 + (-cdz / clen) * car.laneOff;
-              const wz = cand.az + cdz * 0.04 + (cdx / clen) * car.laneOff;
-              if (!isSpotClear(wx, cand.yStart, wz, car, 6.5)) continue;
-              if (player && Math.hypot(player.x - wx, player.z - wz) < 7.5 && Math.abs(player.y - cand.yStart) < 3.0) continue;
+              const nextLane = cand.name === 'Gardiner Turnaround Loop'
+                ? Math.max(-2.8, Math.min(2.8, car.laneOff * 0.7))
+                : car.laneOff;
+              const wx = cand.ax + cdx * 0.04 + (-cdz / clen) * nextLane;
+              const wz = cand.az + cdz * 0.04 + (cdx / clen) * nextLane;
+              if (!isSpotClear(wx, cand.yStart, wz, car, 4.8)) continue;
+              if (player && Math.hypot(player.x - wx, player.z - wz) < 6.5 && Math.abs(player.y - cand.yStart) < 3.0) continue;
               car.corridor = cand;
               car.t = 0.04;
+              car.laneOff = nextLane;
               transitioned = true;
               break;
             }
           }
-        } else if (!c.oneway) {
-          // Smooth dead-end U-turn to opposite lane ONLY if clear!
+        }
+
+        if (!transitioned && !c.oneway && !car.isHighway) {
+          // Graceful dead-end U-turn to opposite Canadian LHD lane
           const lOff = c.halfW * 0.42;
           const wx = c.ax + dx * 0.96 - (-dz / segLen) * lOff;
           const wz = c.az + dz * 0.96 - (dx / segLen) * lOff;
-          if (isSpotClear(wx, c.yEnd, wz, car, 6.5) && !(player && Math.hypot(player.x - wx, player.z - wz) < 6.5)) {
+          if (isSpotClear(wx, c.yEnd, wz, car, 4.5) && !(player && Math.hypot(player.x - wx, player.z - wz) < 6.0)) {
             car.dir = -1;
             car.t = 0.96;
             car.laneOff = lOff;
@@ -650,19 +714,18 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
         }
 
         if (!transitioned) {
-          // Hold neatly at stop line (NO teleport-back pileup!)
           car.t = Math.min(car.t, 0.97);
           car.speed = 0;
           car.braking = true;
           car.waitTimer += stepDt;
-          // If stranded on a one-way stub with no next exit, keep waiting cleanly out of player's pile
-          if (car.waitTimer > 12 && !c.oneway && !car.isHighway) {
+          if (car.waitTimer > 4.5) {
+            relocateOutOfSight(car, player);
             car.waitTimer = 0;
           }
         } else {
           car.waitTimer = 0;
         }
-      } else if (car.dir === -1 && nextT <= 0.01) {
+      } else if (car.dir === -1 && nextT <= 0.015) {
         let transitioned = false;
         if (c.prevIds && c.prevIds.length > 0) {
           const startIdx = (i + Math.floor(elapsedSec * 0.25)) % c.prevIds.length;
@@ -675,19 +738,20 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
             const lOff = cand.halfW * 0.42;
             const wx = cand.ax + cdx * 0.96 - (-cdz / clen) * lOff;
             const wz = cand.az + cdz * 0.96 - (cdx / clen) * lOff;
-            if (!isSpotClear(wx, cand.yEnd, wz, car, 6.2)) continue;
-            if (player && Math.hypot(player.x - wx, player.z - wz) < 7.0) continue;
+            if (!isSpotClear(wx, cand.yEnd, wz, car, 4.4)) continue;
+            if (player && Math.hypot(player.x - wx, player.z - wz) < 6.0) continue;
             car.corridor = cand;
             car.t = 0.96;
             car.laneOff = lOff;
             transitioned = true;
             break;
           }
-        } else if (!c.oneway) {
+        }
+        if (!transitioned && !c.oneway) {
           const lOff = c.halfW * 0.42;
           const wx = c.ax + dx * 0.04 + (-dz / segLen) * lOff;
           const wz = c.az + dz * 0.04 + (dx / segLen) * lOff;
-          if (isSpotClear(wx, c.yStart, wz, car, 6.5) && !(player && Math.hypot(player.x - wx, player.z - wz) < 6.5)) {
+          if (isSpotClear(wx, c.yStart, wz, car, 4.5) && !(player && Math.hypot(player.x - wx, player.z - wz) < 6.0)) {
             car.dir = 1;
             car.t = 0.04;
             car.laneOff = lOff;
@@ -699,9 +763,17 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
           car.t = Math.max(car.t, 0.03);
           car.speed = 0;
           car.braking = true;
+          car.waitTimer += stepDt;
+          if (car.waitTimer > 4.5) {
+            relocateOutOfSight(car, player);
+            car.waitTimer = 0;
+          }
+        } else {
+          car.waitTimer = 0;
         }
       } else {
         car.t = nextT;
+        car.waitTimer = 0;
       }
 
       const nc = car.corridor;
@@ -824,7 +896,7 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
 
   const checkPlayerHit = (x: number, y: number, z: number, radius: number) => {
     const rSq = radius * radius;
-    for (let i = 0; i < cars.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const c = cars[i];
       if (Math.abs(c.y - y) > 2.8) continue;
       const dx = c.x - x;
@@ -838,6 +910,8 @@ export function buildTrafficCrowd(cfg: TrafficCrowdConfig): TrafficCrowdSystem {
     group,
     update,
     checkPlayerHit,
+    setDensity,
+    getDensity,
     count: cars.length,
     bikeCount: bikes.length,
     dispose() {

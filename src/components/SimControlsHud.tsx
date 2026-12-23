@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type RefObject } from 'react';
-import { Clock, HelpCircle, MapPin, Package, Smartphone, Volume2, X } from 'lucide-react';
+import { Clock, HelpCircle, MapPin, Package, SlidersHorizontal, Smartphone, X } from 'lucide-react';
 import { type VehicleId } from '@/sim/vehicles';
 import { TORONTO_STOREFRONTS, type ActiveGig, type TorontoStorefront } from '@/sim/storefronts';
 import type { SignalColor } from '@/sim/trafficSignals';
@@ -54,7 +54,9 @@ interface Props {
   toast: { title: string; detail?: string; tone: 'neutral' | 'warn' | 'good' } | null;
   onTogglePhone: () => void;
   phoneOpen: boolean;
-  onToggleVoices: () => void;
+  trafficDensity: number;
+  onChangeTrafficDensity: (level: number) => void;
+  insideStore: boolean;
 }
 
 const TIME_OPTIONS: Array<{ id: TimeOfDay; label: string; desc: string }> = [
@@ -104,11 +106,13 @@ export function SimControlsHud({
   toast,
   onTogglePhone,
   phoneOpen,
-  onToggleVoices,
+  trafficDensity,
+  onChangeTrafficDensity,
+  insideStore,
 }: Props) {
-  const [openMenu, setOpenMenu] = useState<'none' | 'places' | 'time' | 'shortcuts'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'places' | 'time' | 'traffic' | 'shortcuts'>('none');
 
-  const toggle = (menu: 'places' | 'time' | 'shortcuts') => {
+  const toggle = (menu: 'places' | 'time' | 'traffic' | 'shortcuts') => {
     setOpenMenu((prev) => (prev === menu ? 'none' : menu));
   };
 
@@ -210,6 +214,19 @@ export function SimControlsHud({
 
           <button
             type="button"
+            onClick={() => toggle('traffic')}
+            className={`flex h-10 items-center gap-2 rounded-lg px-3.5 font-display text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              openMenu === 'traffic'
+                ? 'bg-white text-zinc-950'
+                : 'border border-white/10 bg-[#0d131d]/90 text-white hover:bg-[#192334]'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" strokeWidth={2.2} />
+            Traffic
+          </button>
+
+          <button
+            type="button"
             onClick={() => toggle('time')}
             className={`flex h-10 items-center gap-2 rounded-lg px-3.5 font-display text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               openMenu === 'time'
@@ -265,6 +282,58 @@ export function SimControlsHud({
                     <span className="font-mono text-[10px] font-bold text-amber-400">GPS</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {openMenu === 'traffic' && (
+            <div className="absolute top-12 right-0 w-64 rounded-xl border border-white/10 bg-[#0d131d]/96 p-4 shadow-2xl">
+              <div className="mb-2.5 flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="font-display text-base font-bold text-white">Traffic Density</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu('none')}
+                  aria-label="Close traffic"
+                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between text-xs text-zinc-300">
+                <span>City Load</span>
+                <span className="font-mono font-bold text-amber-400 tabular-nums">
+                  {Math.round(trafficDensity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.12}
+                max={1}
+                step={0.04}
+                value={trafficDensity}
+                onChange={(e) => onChangeTrafficDensity(parseFloat(e.target.value))}
+                className="mt-2 w-full accent-amber-400 cursor-pointer"
+              />
+              <div className="mt-3 grid grid-cols-3 gap-1.5">
+                {[
+                  { label: 'Light', val: 0.22 },
+                  { label: 'Normal', val: 0.6 },
+                  { label: 'Packed', val: 1.0 },
+                ].map((opt) => {
+                  const active = Math.abs(trafficDensity - opt.val) < 0.14;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => onChangeTrafficDensity(opt.val)}
+                      className={`rounded-lg py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                        active ? 'bg-amber-400 text-zinc-950' : 'bg-[#161f2e] text-zinc-200 hover:bg-zinc-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -331,17 +400,6 @@ export function SimControlsHud({
                   </div>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu('none');
-                  onToggleVoices();
-                }}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#1b2434] py-2 font-display text-xs font-bold text-white hover:bg-zinc-700 cursor-pointer"
-              >
-                <Volume2 className="h-4 w-4" />
-                Voice Pack
-              </button>
             </div>
           )}
         </div>
@@ -349,7 +407,7 @@ export function SimControlsHud({
 
       {/* Contextual Interaction Prompts */}
       <div className="pointer-events-auto self-center mb-auto mt-14 flex flex-col gap-2">
-        {nearbyPersonalCarLabel && mode === 'foot' && (
+        {!insideStore && nearbyPersonalCarLabel && mode === 'foot' && (
           <button
             type="button"
             onClick={onBoardPersonalCar}
@@ -359,7 +417,7 @@ export function SimControlsHud({
             <span className="font-display text-sm font-bold text-white">Drive {nearbyPersonalCarLabel}</span>
           </button>
         )}
-        {nearbyStore && (
+        {!insideStore && nearbyStore && (
           <button
             type="button"
             onClick={() => onEnterStore(nearbyStore)}

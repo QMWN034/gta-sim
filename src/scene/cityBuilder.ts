@@ -161,13 +161,13 @@ function makeHighwaySignTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (sublabel) {
-    ctx.font = 'bold 50px Georgia, "Times New Roman", serif';
+    ctx.font = 'bold 48px "Chakra Petch", system-ui, sans-serif';
     ctx.fillText(label, textCenterX, 76);
     ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
-    ctx.font = 'bold 28px Georgia, "Times New Roman", serif';
+    ctx.font = 'bold 26px "Chakra Petch", system-ui, sans-serif';
     ctx.fillText(sublabel, textCenterX, 134);
   } else {
-    ctx.font = 'bold 54px Georgia, "Times New Roman", serif';
+    ctx.font = 'bold 52px "Chakra Petch", system-ui, sans-serif';
     ctx.fillText(label, textCenterX, 98);
   }
   return configureTex(new THREE.CanvasTexture(c), maxAniso);
@@ -325,7 +325,7 @@ function makeStopSignTexture(maxAniso: number) {
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 46px Georgia, "Times New Roman", serif';
+  ctx.font = 'bold 48px "Chakra Petch", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('STOP', 96, 100);
@@ -1327,76 +1327,112 @@ export function buildCityMeshes(params: {
     'Entertainment District Lot',
   ];
 
-  // Guarantee 4 prime lots around downtown first, then scatter up to 60 lots filling open spaces!
-  const lotCols = 18;
-  const lotRows = 14;
-  for (let gx = 0; gx < lotCols && parkingLots.length < 62; gx++) {
-    for (let gz = 0; gz < lotRows && parkingLots.length < 62; gz++) {
-      const seed = gx * 97 + gz * 53 + 11;
-      const cx = -860 + (gx / (lotCols - 1)) * 1720 + (infillRng(seed) - 0.5) * 18;
-      const cz = -780 + (gz / (lotRows - 1)) * 1120 + (infillRng(seed + 1) - 0.5) * 16;
-      const lotW = 28;
-      const lotD = 20;
-      const rect: PlacedRect = {
-        minX: cx - lotW * 0.5,
-        maxX: cx + lotW * 0.5,
-        minZ: cz - lotD * 0.5,
-        maxZ: cz + lotD * 0.5,
-        cx,
-        cz,
-        r: Math.hypot(lotW, lotD) * 0.5,
-      };
-      if (!canPlaceBuildingRect(rect, 2.2)) continue;
+  // Road-connected parking lots: every lot sits flush beside a real street with a paved driveway apron!
+  const apronMat = new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.9 });
+  const entryStripeMat = new THREE.MeshBasicMaterial({ color: '#eab308' });
 
-      const yaw = Math.floor(infillRng(seed + 2) * 2) === 0 ? -0.31 : 0;
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.12, lotD), lotMat);
-      pad.position.set(cx, 0.48, cz);
-      pad.rotation.y = yaw;
-      group.add(pad);
+  for (let i = 0; i < groundCorridors.length && parkingLots.length < 56; i += 2) {
+    const c = groundCorridors[i];
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz);
+    if (len < 30) continue;
+    const tx = dx / len;
+    const tz = dz / len;
+    const nx = -tz;
+    const nz = tx;
+    const lotW = 26;
+    const lotD = 18;
+    const side: 1 | -1 = i % 4 === 0 ? 1 : -1;
+    const offsetFromRoad = c.halfW + 3.4 + lotD * 0.5;
+    const mx = (c.ax + c.bx) * 0.5;
+    const mz = (c.az + c.bz) * 0.5;
+    const cx = mx + nx * side * offsetFromRoad;
+    const cz = mz + nz * side * offsetFromRoad;
 
-      // Subtle lot light pole at corner
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 6), poleMat);
-      lamp.position.set(cx + cosY * (lotW * 0.44), 3.05, cz - sinY * (lotW * 0.44));
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampGlow);
-      bulb.position.set(cx + cosY * (lotW * 0.44), 5.7, cz - sinY * (lotW * 0.44));
-      group.add(lamp, bulb);
+    const halfExtX = Math.abs(tx) * (lotW * 0.5) + Math.abs(nx) * (lotD * 0.5);
+    const halfExtZ = Math.abs(tz) * (lotW * 0.5) + Math.abs(nz) * (lotD * 0.5);
+    const rect: PlacedRect = {
+      minX: cx - halfExtX,
+      maxX: cx + halfExtX,
+      minZ: cz - halfExtZ,
+      maxZ: cz + halfExtZ,
+      cx,
+      cz,
+      r: Math.hypot(lotW, lotD) * 0.5,
+    };
+    if (!canPlaceBuildingRect(rect, 1.8)) continue;
 
-      const lotIdx = parkingLots.length;
-      const lotLabel = lotNames[lotIdx % lotNames.length];
-      let stallsUsed = 0;
+    // Orient lot parallel to adjacent street so its central drive aisle opens directly toward the curb!
+    const yaw = Math.atan2(tx, tz) - Math.PI * 0.5;
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(lotW, 0.14, lotD), lotMat);
+    pad.position.set(cx, 0.5, cz);
+    pad.rotation.y = yaw;
+    group.add(pad);
 
-      // Place idle parked cars cleanly inside opposing rows (leave 1 open stall in first 4 lots for Hero Cars!)
-      for (const rowSide of [-1, 1] as const) {
-        const localZ = rowSide * 6.0;
-        for (let s = -2; s <= 2; s++) {
-          const localX = s * 4.4;
-          const wx = cx + localX * cosY + localZ * sinY;
-          const wz = cz - localX * sinY + localZ * cosY;
-          const carYaw = yaw + (rowSide > 0 ? Math.PI : 0);
+    // Paved curb-cut driveway apron linking the real street directly into the parking lot
+    const apronDist = c.halfW + 1.85;
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 4.4), apronMat);
+    apron.position.set(mx + nx * side * apronDist, 0.51, mz + nz * side * apronDist);
+    apron.rotation.y = yaw;
+    group.add(apron);
 
-          if (
-            heroParkingSpots.length < 4 &&
-            lotIdx < 8 &&
-            rowSide === 1 &&
-            s === 0 &&
-            Math.hypot(cx, cz - 140) < 620
-          ) {
-            heroParkingSpots.push({ lotName: lotLabel, x: wx, y: 0.56, z: wz, yaw: carYaw });
-            stallsUsed++;
-            continue;
-          }
-          // Skip ~22% of stalls so lots feel realistically lived-in, never rigidly cloned
-          if (infillRng(seed + s * 13 + rowSide * 7) < 0.22) continue;
-          parkedCarSpots.push({ x: wx, y: 0.54, z: wz, yaw: carYaw });
-          stallsUsed++;
-        }
-      }
-
-      parkingLots.push({ name: lotLabel, x: cx, z: cz, stalls: stallsUsed });
-      placedBuildings.push(rect);
+    // Yellow curb-cut guide bars on either side of the driveway entrance
+    for (const sSide of [-1, 1] as const) {
+      const curbGuide = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 4.1), entryStripeMat);
+      curbGuide.position.set(
+        mx + nx * side * apronDist + tx * sSide * 3.45,
+        0.52,
+        mz + nz * side * apronDist + tz * sSide * 3.45
+      );
+      curbGuide.rotation.y = yaw;
+      group.add(curbGuide);
     }
+
+    // Subtle corner light pole inside lot
+    const lampX = cx + tx * (lotW * 0.42);
+    const lampZ = cz + tz * (lotW * 0.42);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 6), poleMat);
+    lamp.position.set(lampX, 3.05, lampZ);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampGlow);
+    bulb.position.set(lampX, 5.7, lampZ);
+    group.add(lamp, bulb);
+
+    const lotIdx = parkingLots.length;
+    const lotLabel = `${c.name ? c.name.split(' ')[0] + ' ' : ''}${lotNames[lotIdx % lotNames.length]}`;
+    let stallsUsed = 0;
+
+    // Local +Z faces toward -nx/-nz or +nx/+nz depending on side; align stalls cleanly parallel to road
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    for (const rowSide of [-1, 1] as const) {
+      const localZ = rowSide * 5.6;
+      for (let s = -2; s <= 2; s++) {
+        // Leave center stall open on the road-facing row so cars can drive cleanly through the apron!
+        if (s === 0) continue;
+        const localX = s * 4.5;
+        const wx = cx + localX * cosY + localZ * sinY;
+        const wz = cz - localX * sinY + localZ * cosY;
+        const carYaw = yaw + (rowSide > 0 ? Math.PI : 0);
+
+        if (
+          heroParkingSpots.length < 4 &&
+          rowSide === 1 &&
+          s === -1 &&
+          Math.hypot(cx, cz - 140) < 620
+        ) {
+          heroParkingSpots.push({ lotName: lotLabel, x: wx, y: 0.56, z: wz, yaw: carYaw });
+          stallsUsed++;
+          continue;
+        }
+        if (infillRng(i * 19 + s * 13 + rowSide * 7) < 0.2) continue;
+        parkedCarSpots.push({ x: wx, y: 0.54, z: wz, yaw: carYaw });
+        stallsUsed++;
+      }
+    }
+
+    parkingLots.push({ name: lotLabel, x: cx, z: cz, stalls: stallsUsed });
+    placedBuildings.push(rect);
   }
 
   // Fallback hero spots near downtown avenues if fewer than 4 lots landed inside inner core
@@ -1598,7 +1634,7 @@ export function buildCityMeshes(params: {
     sctx.lineWidth = 6;
     sctx.strokeRect(4, 4, 504, 88);
     sctx.fillStyle = st.accent;
-    sctx.font = 'bold 42px Georgia, "Times New Roman", serif';
+    sctx.font = 'bold 42px "Chakra Petch", system-ui, sans-serif';
     sctx.textAlign = 'center';
     sctx.textBaseline = 'middle';
     sctx.fillText(st.shortLabel, 256, 50);
@@ -1674,6 +1710,130 @@ export function buildCityMeshes(params: {
     trunkInst.computeBoundingSphere();
     canopyInst.computeBoundingSphere();
     group.add(trunkInst, canopyInst);
+  }
+
+  // ── 8b. Street Life Props: TTC Transit Shelters, Sidewalk Benches, Planters & Bollards ──
+  const shelterRedMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.42, metalness: 0.45 });
+  const shelterGlassMat = new THREE.MeshStandardMaterial({
+    color: '#bae6fd',
+    transparent: true,
+    opacity: 0.34,
+    metalness: 0.6,
+    roughness: 0.14,
+  });
+  const planterShrubMat = new THREE.MeshStandardMaterial({ color: '#38764a', roughness: 0.85 });
+  const propPlaced: Array<[number, number]> = [];
+  let sheltersPlaced = 0;
+
+  for (let i = 1; i < groundCorridors.length && sheltersPlaced < 34; i += 9) {
+    const c = groundCorridors[i];
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    if (len < 22) continue;
+    const nx = -dz / len;
+    const nz = dx / len;
+    const side = i % 2 === 0 ? 1 : -1;
+    const sx = (c.ax + c.bx) * 0.5 + nx * side * (c.halfW + 2.45);
+    const sz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 2.45);
+    if (sz > lakeOntarioShoreZ(sx) - 12) continue;
+    if (!isSafeSidewalkPoint(sx, sz, groundCorridors, params.intersections, 0.9)) continue;
+    if (propPlaced.some(([ox, oz]) => Math.hypot(sx - ox, sz - oz) < 38)) continue;
+    if (placedBuildings.some((b) => sx > b.minX - 2 && sx < b.maxX + 2 && sz > b.minZ - 2 && sz < b.maxZ + 2)) {
+      continue;
+    }
+    propPlaced.push([sx, sz]);
+    const sh = new THREE.Group();
+    sh.position.set(sx, 0.56, sz);
+    sh.rotation.y = Math.atan2(dx, dz);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.16, 4.4), shelterRedMat);
+    roof.position.y = 2.65;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.55, 4.1), shelterGlassMat);
+    back.position.set(side * 0.72, 1.32, 0);
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.45, 2.9), benchMat);
+    bench.position.set(side * 0.35, 0.48, 0);
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.65, 6), poleMat);
+    p1.position.set(side * 0.75, 1.32, 2.0);
+    const p2 = p1.clone();
+    p2.position.z = -2.0;
+    sh.add(roof, back, bench, p1, p2);
+    group.add(sh);
+    sheltersPlaced++;
+  }
+
+  // Instanced benches, planters & curb bollards strictly along safe downtown sidewalks
+  const benchSpots: Array<{ x: number; z: number; yaw: number }> = [];
+  const planterSpots: Array<{ x: number; z: number }> = [];
+  const bollardSpots: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < groundCorridors.length && benchSpots.length < 110; i += 3) {
+    const c = groundCorridors[i];
+    const dx = c.bx - c.ax;
+    const dz = c.bz - c.az;
+    const len = Math.hypot(dx, dz) || 1;
+    if (len < 18) continue;
+    const nx = -dz / len;
+    const nz = dx / len;
+    const side = i % 2 === 0 ? 1 : -1;
+    const sx = (c.ax + c.bx) * 0.5 + nx * side * (c.halfW + 2.25);
+    const sz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 2.25);
+    if (sz > lakeOntarioShoreZ(sx) - 10) continue;
+    if (!isSafeSidewalkPoint(sx, sz, groundCorridors, params.intersections, 0.8)) continue;
+    if (placedBuildings.some((b) => sx > b.minX - 1.5 && sx < b.maxX + 1.5 && sz > b.minZ - 1.5 && sz < b.maxZ + 1.5)) {
+      continue;
+    }
+    const yaw = Math.atan2(dx, dz);
+    if (i % 6 === 0) benchSpots.push({ x: sx, z: sz, yaw });
+    else if (planterSpots.length < 120) planterSpots.push({ x: sx, z: sz });
+
+    if (bollardSpots.length < 180) {
+      const bx = (c.ax + c.bx) * 0.5 + nx * side * (c.halfW + 0.65);
+      const bz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 0.65);
+      if (isSafeSidewalkPoint(bx, bz, groundCorridors, params.intersections, 0.4)) {
+        bollardSpots.push({ x: bx, z: bz });
+      }
+    }
+  }
+  const pDummy = new THREE.Object3D();
+  if (benchSpots.length > 0) {
+    const bInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.6, 0.52, 1.9), benchMat, benchSpots.length);
+    benchSpots.forEach((b, idx) => {
+      pDummy.position.set(b.x, 0.8, b.z);
+      pDummy.rotation.set(0, b.yaw, 0);
+      pDummy.scale.set(1, 1, 1);
+      pDummy.updateMatrix();
+      bInst.setMatrixAt(idx, pDummy.matrix);
+    });
+    bInst.instanceMatrix.needsUpdate = true;
+    group.add(bInst);
+  }
+  if (planterSpots.length > 0) {
+    const potInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.62, 1.1), stoneMat, planterSpots.length);
+    const bushInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.62, 0), planterShrubMat, planterSpots.length);
+    planterSpots.forEach((pl, idx) => {
+      pDummy.position.set(pl.x, 0.84, pl.z);
+      pDummy.rotation.set(0, idx * 0.5, 0);
+      pDummy.scale.set(1, 1, 1);
+      pDummy.updateMatrix();
+      potInst.setMatrixAt(idx, pDummy.matrix);
+      pDummy.position.set(pl.x, 1.48, pl.z);
+      pDummy.updateMatrix();
+      bushInst.setMatrixAt(idx, pDummy.matrix);
+    });
+    potInst.instanceMatrix.needsUpdate = true;
+    bushInst.instanceMatrix.needsUpdate = true;
+    group.add(potInst, bushInst);
+  }
+  if (bollardSpots.length > 0) {
+    const bolInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 0.92, 6), poleMat, bollardSpots.length);
+    bollardSpots.forEach((bl, idx) => {
+      pDummy.position.set(bl.x, 1.0, bl.z);
+      pDummy.rotation.set(0, 0, 0);
+      pDummy.scale.set(1, 1, 1);
+      pDummy.updateMatrix();
+      bolInst.setMatrixAt(idx, pDummy.matrix);
+    });
+    bolInst.instanceMatrix.needsUpdate = true;
+    group.add(bolInst);
   }
 
   // ── 9. Clean Instanced Sidewalk Crowd (Obeys Red Pedestrian Signals!) ──

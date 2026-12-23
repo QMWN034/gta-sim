@@ -110,11 +110,11 @@ export function LoadingScreen({ ready, onSkip }: Props) {
         </div>
 
         <div className="rounded-lg bg-[#0f1520]/90 p-5 border border-white/10 shadow-xl">
-          <h2 className="font-display text-lg font-bold text-amber-400">Delivery Job &amp; Traffic</h2>
+          <h2 className="font-display text-lg font-bold text-amber-400">Stores, Jobs &amp; Traffic</h2>
           <ul className="mt-3 space-y-1.5 text-xs leading-relaxed text-zinc-200">
-            <li><strong className="text-white">Delivery Driver:</strong> Toggle on/off from your Phone for fast CAD payouts.</li>
-            <li><strong className="text-white">Smart Traffic:</strong> Cars keep spacing, obey lights, and brake if you stop ahead.</li>
-            <li><strong className="text-white">Collisions:</strong> Hits cost social points &amp; trigger police pursuits.</li>
+            <li><strong className="text-white">Enterable Stores:</strong> Press E at Tim Hortons, Walmart, IKEA &amp; more to walk inside.</li>
+            <li><strong className="text-white">Traffic Density:</strong> Switch Light, Normal, or Rush Hour gridlock anytime from HUD or Phone.</li>
+            <li><strong className="text-white">Police &amp; Impound:</strong> Hits trigger pursuit; impound waits are 10s with full Phone access &amp; subtitles.</li>
           </ul>
           <div className="mt-4 flex items-center gap-1.5">
             {SLIDES.map((s, idx) => (

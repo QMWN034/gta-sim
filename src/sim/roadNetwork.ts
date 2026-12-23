@@ -928,14 +928,21 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     if (intersections.length >= 70) break;
   }
 
-  // Link each ground corridor's endpoints to nearby intersections & build directed road adjacency
+  // Link each ground corridor's endpoints to nearby intersections & build bidirectional road adjacency
   const cellKey = (x: number, z: number) => `${Math.round(x / 18)},${Math.round(z / 18)}`;
   const startsAt = new Map<string, RoadCorridor[]>();
-  for (const seg of groundCorridors) {
-    const key = cellKey(seg.ax, seg.az);
-    const list = startsAt.get(key) ?? [];
+  const endsAt = new Map<string, RoadCorridor[]>();
+  const pushCell = (map: Map<string, RoadCorridor[]>, key: string, seg: RoadCorridor) => {
+    const list = map.get(key) ?? [];
     list.push(seg);
-    startsAt.set(key, list);
+    map.set(key, list);
+  };
+
+  for (const seg of groundCorridors) {
+    seg.nextIds = [];
+    seg.prevIds = [];
+    pushCell(startsAt, cellKey(seg.ax, seg.az), seg);
+    pushCell(endsAt, cellKey(seg.bx, seg.bz), seg);
 
     for (const node of intersections) {
       if (Math.hypot(seg.bx - node.x, seg.bz - node.z) < node.boxHalfW + 10) {
@@ -947,21 +954,59 @@ export function sanitizeRoadNetwork(rawRoads: BakedRoad[]) {
     }
   }
 
+  const getNearbyCells = (map: Map<string, RoadCorridor[]>, x: number, z: number) => {
+    const cx = Math.round(x / 18);
+    const cz = Math.round(z / 18);
+    const out: RoadCorridor[] = [];
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = map.get(`${cx + ox},${cz + oz}`);
+        if (list) out.push(...list);
+      }
+    }
+    return out;
+  };
+
+  const pushUnique = (arr: number[], id: number) => {
+    if (!arr.includes(id)) arr.push(id);
+  };
+
   for (const seg of groundCorridors) {
     const sdx = seg.bx - seg.ax;
     const sdz = seg.bz - seg.az;
     const slen = Math.hypot(sdx, sdz) || 1;
-    const bKey = cellKey(seg.bx, seg.bz);
-    const nearEnd = startsAt.get(bKey) ?? [];
+
+    // Forward links (seg.b -> cand.a) for dir === +1
+    const nearEnd = getNearbyCells(startsAt, seg.bx, seg.bz);
     for (const cand of nearEnd) {
       if (cand.id === seg.id) continue;
-      if (Math.hypot(cand.ax - seg.bx, cand.az - seg.bz) > 22) continue;
+      if (Math.hypot(cand.ax - seg.bx, cand.az - seg.bz) > 26) continue;
       const cdx = cand.bx - cand.ax;
       const cdz = cand.bz - cand.az;
       const clen = Math.hypot(cdx, cdz) || 1;
       const dot = (sdx * cdx + sdz * cdz) / (slen * clen);
-      if (dot > -0.35) {
-        seg.nextIds!.push(cand.id);
+      if (dot > -0.45) {
+        pushUnique(seg.nextIds!, cand.id);
+        if (!seg.oneway && !cand.oneway) {
+          pushUnique(cand.prevIds!, seg.id);
+        }
+      }
+    }
+
+    // Reverse links (seg.a -> cand.b) for dir === -1 on two-way streets
+    if (!seg.oneway) {
+      const nearStart = getNearbyCells(endsAt, seg.ax, seg.az);
+      for (const cand of nearStart) {
+        if (cand.id === seg.id || cand.oneway) continue;
+        if (Math.hypot(cand.bx - seg.ax, cand.bz - seg.az) > 26) continue;
+        const cdx = cand.bx - cand.ax;
+        const cdz = cand.bz - cand.az;
+        const clen = Math.hypot(cdx, cdz) || 1;
+        const dot = (sdx * cdx + sdz * cdz) / (slen * clen);
+        if (dot > -0.45) {
+          pushUnique(seg.prevIds!, cand.id);
+          pushUnique(cand.nextIds!, seg.id);
+        }
       }
     }
   }
