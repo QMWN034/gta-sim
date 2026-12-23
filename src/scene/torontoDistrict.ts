@@ -9,6 +9,14 @@ export interface LandmarkFootprint {
 }
 
 /**
+ * Real downtown Toronto Lake Ontario shoreline Z coordinate for any X,
+ * placed just south of Queens Quay West (curves slightly SW).
+ */
+export function lakeOntarioShoreZ(x: number): number {
+  return 478 - x * 0.24;
+}
+
+/**
  * Shared exclusion zones so baked and procedural infill buildings never overlap
  * real downtown Toronto landmarks or stack on top of them.
  */
@@ -130,47 +138,112 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
   const group = new THREE.Group();
   const windowMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // ── Lake Ontario waterfront south of Queens Quay ──
+  // ── Lake Ontario waterfront strictly south of Queens Quay (real angled shoreline!) ──
   const waterTex = makeWaterTexture();
   const waterMat = new THREE.MeshStandardMaterial({
-    color: '#1b6088',
+    color: '#17679a',
     map: waterTex,
-    roughness: 0.16,
-    metalness: 0.72,
+    roughness: 0.14,
+    metalness: 0.78,
   });
+  // Huge shimmering Lake Ontario surface extending past the horizon fog fade-off
+  const shoreAngle = Math.atan2(-0.24, 1);
+  const lakeGroup = new THREE.Group();
   const waterMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3600, 1500).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(4200, 1900).rotateX(-Math.PI / 2),
     waterMat
   );
-  waterMesh.position.set(0, -0.35, 960);
-  group.add(waterMesh);
+  waterMesh.position.set(0, 0.22, 950);
+  lakeGroup.add(waterMesh);
 
-  // Harbourfront concrete promenade & seawall
+  // Harbourfront concrete promenade & seawall angled cleanly along Queens Quay South
   const seawall = new THREE.Mesh(
-    new THREE.BoxGeometry(3400, 1.5, 14),
-    new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 })
+    new THREE.BoxGeometry(3600, 1.5, 18),
+    new THREE.MeshStandardMaterial({ color: '#8492a6', roughness: 0.84 })
   );
-  seawall.position.set(0, 0.25, 226);
-  group.add(seawall);
+  seawall.position.set(0, 0.45, 0);
+  lakeGroup.add(seawall);
 
-  // Timber Harbourfront piers with warm deck bollards
+  // Boardwalk railing along the water's edge
+  const railBar = new THREE.Mesh(
+    new THREE.BoxGeometry(3600, 0.14, 0.22),
+    new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.7, roughness: 0.3 })
+  );
+  railBar.position.set(0, 1.65, 8.6);
+  lakeGroup.add(railBar);
+
+  // Timber Harbourfront piers extending STRICTLY south INTO Lake Ontario (z > 9 local!)
   const pierMat = new THREE.MeshStandardMaterial({ color: '#6d4c35', roughness: 0.88 });
   const bollardMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.65, roughness: 0.35 });
   const bollardGlow = new THREE.MeshBasicMaterial({ color: '#fde68a' });
-  for (const px of [-320, -110, 120, 340, 560]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(24, 0.9, 64), pierMat);
-    pier.position.set(px, 0.35, 260);
-    group.add(pier);
-    for (const bx of [-10, 10]) {
-      for (const bz of [240, 262, 284]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 1.4, 8), bollardMat);
-        post.position.set(px + bx, 1.35, bz);
+  for (const px of [-520, -260, -20, 220, 480, 740]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(22, 0.85, 76), pierMat);
+    pier.position.set(px, 0.55, 46);
+    lakeGroup.add(pier);
+    for (const bx of [-9.5, 9.5]) {
+      for (const bz of [24, 48, 72]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 1.35, 8), bollardMat);
+        post.position.set(px + bx, 1.55, bz);
         const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), bollardGlow);
-        cap.position.set(px + bx, 2.05, bz);
-        group.add(post, cap);
+        cap.position.set(px + bx, 2.25, bz);
+        lakeGroup.add(post, cap);
       }
     }
   }
+
+  // Toronto Islands lush tree-lined silhouette across the harbour bay
+  const islandLand = new THREE.Mesh(
+    new THREE.BoxGeometry(2600, 4.5, 220),
+    new THREE.MeshStandardMaterial({ color: '#2d5a3b', roughness: 0.94 })
+  );
+  islandLand.position.set(40, 1.4, 720);
+  const islandTreesMat = new THREE.MeshStandardMaterial({ color: '#1f4d32', roughness: 0.92 });
+  for (let ix = -1100; ix <= 1100; ix += 85) {
+    const grove = new THREE.Mesh(new THREE.DodecahedronGeometry(16 + (Math.abs(ix) % 9), 1), islandTreesMat);
+    grove.position.set(ix, 10, 660 + Math.sin(ix * 0.01) * 24);
+    grove.scale.set(1.8, 0.65, 1.2);
+    lakeGroup.add(grove);
+  }
+  lakeGroup.add(islandLand);
+
+  // Sailboats & Toronto Island Ferry gently bobbing on Lake Ontario
+  const boats: Array<{ mesh: THREE.Group; baseX: number; baseZ: number; speed: number; phase: number }> = [];
+  const hullWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 });
+  const sailMat = new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.65, side: THREE.DoubleSide });
+  const ferryBlue = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.42 });
+
+  for (let i = 0; i < 8; i++) {
+    const bg = new THREE.Group();
+    const isFerry = i === 0;
+    if (isFerry) {
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(36, 3.2, 11), ferryBlue);
+      hull.position.y = 1.6;
+      const deck1 = new THREE.Mesh(new THREE.BoxGeometry(28, 3.2, 9.5), hullWhite);
+      deck1.position.y = 4.5;
+      const deck2 = new THREE.Mesh(new THREE.BoxGeometry(18, 2.8, 8.2), hullWhite);
+      deck2.position.y = 7.2;
+      bg.add(hull, deck1, deck2);
+    } else {
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(12, 1.6, 4.2), hullWhite);
+      hull.position.y = 0.8;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 14, 6), hullWhite);
+      mast.position.set(0, 7.6, 0);
+      const sail = new THREE.Mesh(new THREE.ConeGeometry(4.6, 11, 3), sailMat);
+      sail.position.set(-1.6, 7.6, 0);
+      sail.scale.set(0.12, 1, 1);
+      bg.add(hull, mast, sail);
+    }
+    const bx = -720 + i * 210;
+    const bz = 140 + (i % 3) * 115;
+    bg.position.set(bx, 0.28, bz);
+    bg.rotation.y = i % 2 === 0 ? 0.1 : Math.PI - 0.1;
+    lakeGroup.add(bg);
+    boats.push({ mesh: bg, baseX: bx, baseZ: bz, speed: isFerry ? 7.5 : 3.2 + (i % 3) * 1.4, phase: i * 1.1 });
+  }
+
+  lakeGroup.position.set(0, 0, 478);
+  lakeGroup.rotation.y = -shoreAngle;
+  group.add(lakeGroup);
 
   // ── Elevated GO Transit Lakeshore Rail Corridor (Union Station East-West!) ──
   const railDeckY = 4.6;
@@ -528,11 +601,17 @@ export function buildTorontoDistrict(): TorontoDistrictRig {
       for (const m of windowMaterials) {
         m.emissiveIntensity += (targetGlow - m.emissiveIntensity) * 0.08;
       }
-      waterTex.offset.x = (elapsed * 0.012) % 1;
-      waterTex.offset.y = Math.sin(elapsed * 0.25) * 0.08;
+      waterTex.offset.x = (elapsed * 0.015) % 1;
+      waterTex.offset.y = Math.sin(elapsed * 0.28) * 0.1;
       waterMat.color.set(
-        timeOfDay === 'night' ? '#0b2540' : timeOfDay === 'sunset' ? '#365878' : '#1b6088'
+        timeOfDay === 'night' ? '#0b2c4d' : timeOfDay === 'sunset' ? '#2c6291' : '#1774b0'
       );
+      for (const b of boats) {
+        const dir = b.phase % 2 > 1 ? 1 : -1;
+        b.mesh.position.x = ((b.baseX + elapsed * b.speed * dir + 1200) % 2400) - 1200;
+        b.mesh.position.y = 0.28 + Math.sin(elapsed * 1.4 + b.phase) * 0.22;
+        b.mesh.rotation.z = Math.sin(elapsed * 1.1 + b.phase) * 0.03;
+      }
     },
   };
 }

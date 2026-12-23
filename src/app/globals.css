@@ -6,23 +6,25 @@
   --ttc-red: #da291c;
   --ontario-green: #006b54;
   --signal-amber: #e5a00d;
+  --font-georgia: Georgia, "Times New Roman", Cambria, Times, serif;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-display: var(--font-display);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-mono);
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-sans: Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 html,
 body {
   background: var(--background);
   color: var(--foreground);
+  font-family: Georgia, "Times New Roman", Cambria, Times, serif;
   overflow: hidden;
 }
 
 .font-display {
-  font-family: var(--font-display), system-ui, sans-serif;
+  font-family: Georgia, "Times New Roman", Cambria, Times, serif;
 }

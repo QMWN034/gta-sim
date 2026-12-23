@@ -16,7 +16,7 @@ import {
   type TurnFillet,
   type WallSegment,
 } from '@/sim/roadNetwork';
-import { LANDMARK_FOOTPRINTS } from '@/scene/torontoDistrict';
+import { LANDMARK_FOOTPRINTS, lakeOntarioShoreZ } from '@/scene/torontoDistrict';
 import { TORONTO_STOREFRONTS } from '@/sim/storefronts';
 
 function configureTex(tex: THREE.CanvasTexture, maxAnisotropy: number, repeat = false) {
@@ -128,13 +128,13 @@ function makeHighwaySignTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (sublabel) {
-    ctx.font = 'bold 54px "Barlow Condensed", system-ui, sans-serif';
-    ctx.fillText(label, textCenterX, 78);
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.font = 'bold 50px Georgia, "Times New Roman", serif';
+    ctx.fillText(label, textCenterX, 76);
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+    ctx.font = 'bold 28px Georgia, "Times New Roman", serif';
     ctx.fillText(sublabel, textCenterX, 134);
   } else {
-    ctx.font = 'bold 58px "Barlow Condensed", system-ui, sans-serif';
+    ctx.font = 'bold 54px Georgia, "Times New Roman", serif';
     ctx.fillText(label, textCenterX, 98);
   }
   return configureTex(new THREE.CanvasTexture(c), maxAniso);
@@ -301,7 +301,7 @@ function makeStopSignTexture(maxAniso: number) {
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 48px "Barlow Condensed", system-ui, sans-serif';
+  ctx.font = 'bold 46px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('STOP', 96, 100);
@@ -592,19 +592,33 @@ export function buildCityMeshes(params: {
     return m;
   };
 
-  // Grass terrain extending past horizon fog fade-off + concrete urban core apron
+  // Grass terrain & urban core base clipped STRICTLY NORTH of angled Lake Ontario shoreline!
+  const makeShoreClippedShape = (xMin: number, xMax: number, zNorth: number, inset = 0) => {
+    const s = new THREE.Shape();
+    // After rotateX(-PI/2), shape Y maps to -world Z, so we pass (-z)
+    s.moveTo(xMin, -zNorth);
+    s.lineTo(xMax, -zNorth);
+    s.lineTo(xMax, -(lakeOntarioShoreZ(xMax) - inset));
+    s.lineTo(xMin, -(lakeOntarioShoreZ(xMin) - inset));
+    s.closePath();
+    return s;
+  };
+  const grassGeo = new THREE.ShapeGeometry(makeShoreClippedShape(-1800, 1800, -1800, 4));
+  grassGeo.rotateX(-Math.PI / 2);
   const grassGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(3600, 3600).rotateX(-Math.PI / 2),
+    grassGeo,
     new THREE.MeshStandardMaterial({ color: '#2b593a', roughness: 0.96 })
   );
-  grassGround.position.set(0, 0.25, -200);
+  grassGround.position.y = 0.25;
   group.add(grassGround);
 
+  const urbanGeo = new THREE.ShapeGeometry(makeShoreClippedShape(-1050, 1050, -1080, 6));
+  urbanGeo.rotateX(-Math.PI / 2);
   const sidewalkBase = new THREE.Mesh(
-    new THREE.PlaneGeometry(2050, 1420).rotateX(-Math.PI / 2),
+    urbanGeo,
     new THREE.MeshStandardMaterial({ color: '#505661', roughness: 0.92 })
   );
-  sidewalkBase.position.set(0, 0.42, -310);
+  sidewalkBase.position.y = 0.42;
   group.add(sidewalkBase);
 
   const groundCorridors = params.corridors.filter((c) => !c.isElevated && !c.isRamp);
@@ -667,23 +681,25 @@ export function buildCityMeshes(params: {
             group.add(slab);
           } else {
             const nearNode = params.intersections.some((n) => Math.hypot(mx - n.x, mz - n.z) < n.boxHalfW + 14);
-            if (!nearNode && segLen > 4) {
+            if (!nearNode && segLen > 6) {
               for (const side of [-1, 1] as const) {
+                const swX = mx + ux * side * (halfW + 1.8);
+                const swZ = mz + uz * side * (halfW + 1.8);
+                // NEVER draw a sidewalk slab across an intersecting cross-street lane!
+                if (!isSafeSidewalkPoint(swX, swZ, groundCorridors, params.intersections, 0.35)) continue;
+
                 const cx = mx + ux * side * (halfW + 0.22);
                 const cz = mz + uz * side * (halfW + 0.22);
-                const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, segLen + 0.08), curbMat);
-                curb.position.set(cx, 0.58, cz);
+                const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, segLen * 0.94), curbMat);
+                curb.position.set(cx, 0.56, cz);
                 curb.rotation.y = yaw;
                 group.add(curb);
 
-                // Dedicated raised concrete sidewalk slab on BOTH sides of every non-ramp/non-highway road
-                const swX = mx + ux * side * (halfW + 1.8);
-                const swZ = mz + uz * side * (halfW + 1.8);
                 const swSlab = new THREE.Mesh(
-                  new THREE.BoxGeometry(2.85, 0.18, segLen + 0.14),
+                  new THREE.BoxGeometry(2.75, 0.16, segLen * 0.94),
                   sidewalkSlabMat
                 );
-                swSlab.position.set(swX, 0.56, swZ);
+                swSlab.position.set(swX, 0.54, swZ);
                 swSlab.rotation.y = yaw;
                 group.add(swSlab);
               }
@@ -721,55 +737,54 @@ export function buildCityMeshes(params: {
     group.add(pole, arm, bulb);
   }
 
-  // ── 2. Overhead Steel Truss Gantries for GARDINER EXPY E/W & EXIT Signs ──
+  // ── 2. Overhead Steel Truss Gantries (bar strictly BEHIND readable sign face!) ──
   for (const hs of params.highwaySigns ?? []) {
     const signH = hs.height ?? 2.4;
+    const fx = Math.sin(hs.yaw);
+    const fz = Math.cos(hs.yaw);
     const tex = makeHighwaySignTexture(hs.label, hs.color, maxAniso, hs.sublabel, hs.arrow);
     const boardMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+
+    // Readable sign board cleanly in FRONT of backing & steel gantry bar
     const board = new THREE.Mesh(new THREE.PlaneGeometry(hs.width, signH), boardMat);
-    board.position.set(hs.x, hs.y, hs.z);
+    board.position.set(hs.x + fx * 0.26, hs.y, hs.z + fz * 0.26);
     board.rotation.y = hs.yaw;
     group.add(board);
 
-    // Subtle steel backing panel so rear view looks realistic
+    // Steel backing panel tucked neatly BEHIND the readable front face
     const backing = new THREE.Mesh(
-      new THREE.BoxGeometry(hs.width + 0.12, signH + 0.12, 0.16),
+      new THREE.BoxGeometry(hs.width + 0.14, signH + 0.14, 0.12),
       gantrySteelMat
     );
-    backing.position.set(hs.x, hs.y, hs.z);
+    backing.position.set(hs.x + fx * 0.08, hs.y, hs.z + fz * 0.08);
     backing.rotation.y = hs.yaw;
     group.add(backing);
 
-    // Offset board slightly in front of backing on both sides so sign is legible both ways
-    board.position.set(
-      hs.x + Math.sin(hs.yaw) * 0.11,
-      hs.y,
-      hs.z + Math.cos(hs.yaw) * 0.11
-    );
-
-    const postHalfSpan = Math.max(hs.width * 0.5 + 0.8, hs.roadHalfW ?? 6.5);
+    const postHalfSpan = Math.max(hs.width * 0.5 + 0.9, hs.roadHalfW ?? 6.8);
     const groundY = hs.y > 12 ? hs.y - 6.4 : 0.42;
     const postH = hs.y - groundY + 0.5;
     const ux = Math.cos(hs.yaw);
     const uz = -Math.sin(hs.yaw);
+    // Shift entire gantry frame 0.52m BEHIND sign so the steel bar NEVER crosses sign text!
+    const frameX = hs.x - fx * 0.52;
+    const frameZ = hs.z - fz * 0.52;
 
     if (hs.isGantry) {
-      // Full overhead twin-post steel gantry spanning cleanly outside road edges
       for (const side of [-1, 1] as const) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, postH, 8), gantrySteelMat);
-        post.position.set(hs.x + ux * side * postHalfSpan, groundY + postH * 0.5, hs.z + uz * side * postHalfSpan);
+        post.position.set(frameX + ux * side * postHalfSpan, groundY + postH * 0.5, frameZ + uz * side * postHalfSpan);
         group.add(post);
       }
       const truss = new THREE.Mesh(
-        new THREE.BoxGeometry(postHalfSpan * 2 + 0.6, 0.36, 0.36),
+        new THREE.BoxGeometry(postHalfSpan * 2 + 0.6, 0.34, 0.3),
         gantrySteelMat
       );
-      truss.position.set(hs.x, hs.y, hs.z);
+      truss.position.set(frameX, hs.y, frameZ);
       truss.rotation.y = hs.yaw;
       group.add(truss);
     } else {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, postH, 8), gantrySteelMat);
-      post.position.set(hs.x - ux * postHalfSpan, groundY + postH * 0.5, hs.z - uz * postHalfSpan);
+      post.position.set(frameX - ux * postHalfSpan, groundY + postH * 0.5, frameZ - uz * postHalfSpan);
       group.add(post);
     }
   }
@@ -828,20 +843,20 @@ export function buildCityMeshes(params: {
     roughness: 0.9,
     metalness: 0.05,
     polygonOffset: true,
-    polygonOffsetFactor: -12,
+    polygonOffsetFactor: -16,
   });
   const boxMatStop = new THREE.MeshStandardMaterial({
     map: boxTexStop,
     roughness: 0.9,
     metalness: 0.05,
     polygonOffset: true,
-    polygonOffsetFactor: -12,
+    polygonOffsetFactor: -16,
   });
   const leftArrowMat = new THREE.MeshStandardMaterial({
     map: leftTurnArrowTex,
     roughness: 0.88,
     polygonOffset: true,
-    polygonOffsetFactor: -10,
+    polygonOffsetFactor: -12,
   });
   const leftSignMat = new THREE.MeshBasicMaterial({ map: leftTurnSignTex, side: THREE.DoubleSide });
   const stopSignMat = new THREE.MeshBasicMaterial({ map: stopTex, transparent: true, side: THREE.DoubleSide });
@@ -859,12 +874,12 @@ export function buildCityMeshes(params: {
   const signalRigs: SignalHeadRig[] = [];
 
   for (const node of params.intersections) {
-    const capSize = node.boxHalfW * 2.18;
+    const capSize = node.boxHalfW * 2.3;
     const cap = new THREE.Mesh(
       new THREE.PlaneGeometry(capSize, capSize).rotateX(-Math.PI / 2),
       node.isStopSign ? boxMatStop : boxMatSignal
     );
-    cap.position.set(node.x, node.y + 0.08, node.z);
+    cap.position.set(node.x, node.y + 0.095, node.z);
     group.add(cap);
 
     if (node.isStopSign) {
@@ -983,23 +998,34 @@ export function buildCityMeshes(params: {
     }
   }
 
-  // Downtown avenue streetlights
-  for (let i = 0; i < groundCorridors.length; i += 4) {
+  // Downtown avenue streetlights strictly on outer sidewalk edges (NEVER in roads or intersections!)
+  const placedLights: Array<[number, number]> = [];
+  for (let i = 0; i < groundCorridors.length; i += 2) {
     const c = groundCorridors[i];
-    if (params.intersections.some((n) => Math.hypot(c.ax - n.x, c.az - n.z) < n.boxHalfW + 10)) continue;
     const dx = c.bx - c.ax;
     const dz = c.bz - c.az;
     const len = Math.hypot(dx, dz) || 1;
+    if (len < 12) continue;
     const ux = -dz / len;
     const uz = dx / len;
-    const side = i % 2 === 0 ? 1 : -1;
-    const sx = c.ax + ux * side * (c.halfW + 1.5);
-    const sz = c.az + uz * side * (c.halfW + 1.5);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 5), poleMat);
-    pole.position.set(sx, 3.55, sz);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.26, 6, 6), lampGlow);
-    bulb.position.set(sx - ux * side * 0.55, 6.65, sz - uz * side * 0.55);
-    group.add(pole, bulb);
+    const side = i % 4 === 0 ? 1 : -1;
+    const sx = (c.ax + c.bx) * 0.5 + ux * side * (c.halfW + 2.4);
+    const sz = (c.az + c.bz) * 0.5 + uz * side * (c.halfW + 2.4);
+    if (sz > lakeOntarioShoreZ(sx) - 10) continue;
+    if (!isSafeSidewalkPoint(sx, sz, groundCorridors, params.intersections, 1.0)) continue;
+    if (placedLights.some(([ox, oz]) => Math.hypot(sx - ox, sz - oz) < 26)) continue;
+    placedLights.push([sx, sz]);
+
+    const yaw = Math.atan2(dx, dz);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 6.8, 6), poleMat);
+    pole.position.set(sx, 3.85, sz);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.14, 0.14), poleMat);
+    arm.position.set(sx - ux * side * 0.85, 7.2, sz - uz * side * 0.85);
+    arm.rotation.y = yaw;
+    const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.14, 0.34), lampGlow);
+    fixture.position.set(sx - ux * side * 1.6, 7.06, sz - uz * side * 1.6);
+    fixture.rotation.y = yaw;
+    group.add(pole, arm, fixture);
   }
 
   // ── 6. Concentrated, STRICTLY Non-Overlapping Downtown Buildings ──
@@ -1051,7 +1077,7 @@ export function buildCityMeshes(params: {
   };
 
   const canPlaceBuildingRect = (rect: PlacedRect, minGap = 2.6) => {
-    if (rect.minZ > 215 && rect.maxZ > 215) return false; // Keep Lake Ontario clear!
+    if (rect.maxZ > lakeOntarioShoreZ(rect.cx) - 12) return false; // Keep Lake Ontario & boardwalk clear!
     if (overlapsRoadOrRamp(rect.minX, rect.maxX, rect.minZ, rect.maxZ, minGap)) return false;
     for (const other of placedBuildings) {
       if (rectsOverlap(rect, other, minGap)) return false;
@@ -1095,7 +1121,7 @@ export function buildCityMeshes(params: {
       const cz = (minZ + maxZ) * 0.5;
       const w = maxX - minX;
       const d = maxZ - minZ;
-      if (Math.abs(cx) > 940 || cz > 210 || cz < -900) return null;
+      if (Math.abs(cx) > 980 || cz > lakeOntarioShoreZ(cx) - 12 || cz < -960) return null;
       if (w < 6 || d < 6 || w > 120 || d > 120) return null;
       return { b, fp, rect: { minX, maxX, minZ, maxZ, cx, cz, r: Math.hypot(w, d) * 0.5 } };
     })
@@ -1104,7 +1130,7 @@ export function buildCityMeshes(params: {
 
   let placedCount = 0;
   for (const item of coreBaked) {
-    if (placedCount >= 260) break;
+    if (placedCount >= 1150) break;
     if (!canPlaceBuildingRect(item.rect, 2.2)) continue;
     try {
       const shape = new THREE.Shape();
@@ -1188,21 +1214,21 @@ export function buildCityMeshes(params: {
   };
 
   // Dense downtown grid packed neatly around streets with zero collisions
-  const cols = 30;
-  const rows = 22;
+  const cols = 38;
+  const rows = 28;
   let infillCount = 0;
   for (let gx = 0; gx < cols; gx++) {
     for (let gz = 0; gz < rows; gz++) {
-      if (infillCount >= 220) break;
+      if (infillCount >= 380) break;
       const seed = gx * 73 + gz * 41 + 19;
-      const cx = -840 + (gx / (cols - 1)) * 1680 + (infillRng(seed) - 0.5) * 18;
-      const cz = -820 + (gz / (rows - 1)) * 1010 + (infillRng(seed + 1) - 0.5) * 16;
+      const cx = -920 + (gx / (cols - 1)) * 1840 + (infillRng(seed) - 0.5) * 16;
+      const cz = -880 + (gz / (rows - 1)) * 1240 + (infillRng(seed + 1) - 0.5) * 14;
       const distCenter = Math.hypot(cx, cz + 210);
-      const w = 16 + infillRng(seed + 2) * 14;
-      const d = 16 + infillRng(seed + 3) * 14;
+      const w = 15 + infillRng(seed + 2) * 14;
+      const d = 15 + infillRng(seed + 3) * 14;
       // Taller towers concentrated near Financial District / King & Bay core!
-      const coreBoost = Math.max(0, 1 - distCenter / 680);
-      const h = 18 + infillRng(seed + 4) * (36 + coreBoost * 105);
+      const coreBoost = Math.max(0, 1 - distCenter / 720);
+      const h = 18 + infillRng(seed + 4) * (38 + coreBoost * 115);
 
       const rect: PlacedRect = {
         minX: cx - w * 0.5,
@@ -1278,31 +1304,72 @@ export function buildCityMeshes(params: {
     group.add(zone);
   }
 
-  // ── 7b. Interactive Ground-Floor Toronto Storefronts (Walmart, IKEA, Tim Hortons, Osmow's, etc.) ──
+  // ── 7b. Ground-Floor Storefronts Integrated DIRECTLY INTO Multi-Storey Buildings ──
+  // (No floating standalone box stores — each venue occupies the ground floor of a real tower!)
   const storeWinMat = new THREE.MeshStandardMaterial({
     color: '#0f172a',
     emissive: '#fef3c7',
-    emissiveIntensity: 0.65,
-    roughness: 0.18,
-    metalness: 0.6,
+    emissiveIntensity: 0.62,
+    roughness: 0.16,
+    metalness: 0.65,
   });
-  for (const st of TORONTO_STOREFRONTS) {
+  TORONTO_STOREFRONTS.forEach((st, idx) => {
     const sg = new THREE.Group();
-    sg.position.set(st.x, 0.56, st.z);
-    sg.rotation.y = st.yaw;
-    const baseWall = new THREE.Mesh(
-      new THREE.BoxGeometry(12.4, 5.4, 6.2),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.65 })
+    const bldgW = 18;
+    const bldgD = 16;
+    const bldgH = 22 + (idx % 4) * 10;
+
+    // Position the full multi-storey building BEHIND the storefront face (zero road overlap!)
+    const fX = Math.sin(st.yaw);
+    const fZ = Math.cos(st.yaw);
+    const bldgCx = st.x - fX * (bldgD * 0.5);
+    const bldgCz = st.z - fZ * (bldgD * 0.5);
+    const safeToAddTower = !overlapsRoadOrRamp(
+      bldgCx - bldgW * 0.48,
+      bldgCx + bldgW * 0.48,
+      bldgCz - bldgD * 0.48,
+      bldgCz + bldgD * 0.48,
+      1.2
     );
-    baseWall.position.y = 2.7;
+
+    sg.position.set(st.x, 0.48, st.z);
+    sg.rotation.y = st.yaw;
+
+    if (safeToAddTower) {
+      // Full upper residential/office tower sitting cleanly on a stone podium behind the storefront
+      const upper = new THREE.Mesh(
+        new THREE.BoxGeometry(bldgW, bldgH, bldgD),
+        facadeMats[idx % facadeMats.length]
+      );
+      upper.position.set(0, 5.2 + bldgH * 0.5, -bldgD * 0.5);
+      const podium = new THREE.Mesh(
+        new THREE.BoxGeometry(bldgW + 0.3, 5.2, bldgD + 0.2),
+        stoneMat
+      );
+      podium.position.set(0, 2.6, -bldgD * 0.5);
+      sg.add(upper, podium);
+      placedBuildings.push({
+        minX: bldgCx - bldgW * 0.5,
+        maxX: bldgCx + bldgW * 0.5,
+        minZ: bldgCz - bldgD * 0.5,
+        maxZ: bldgCz + bldgD * 0.5,
+        cx: bldgCx,
+        cz: bldgCz,
+        r: Math.hypot(bldgW, bldgD) * 0.5,
+      });
+    }
+
+    // Flush ground-floor storefront windows, awning, door, and brand fascia integrated on building face
     const awning = new THREE.Mesh(
-      new THREE.BoxGeometry(12.8, 1.1, 2.2),
+      new THREE.BoxGeometry(13.2, 0.85, 1.65),
       new THREE.MeshStandardMaterial({ color: st.color, roughness: 0.42 })
     );
-    awning.position.set(0, 4.1, 3.6);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.7, 0.25), storeWinMat);
-    glass.position.set(0, 1.65, 3.12);
-    // Crisp glowing brand signboard above entrance
+    awning.position.set(0, 3.85, 0.85);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(11.8, 2.85, 0.16), storeWinMat);
+    glass.position.set(0, 1.75, 0.16);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.55, 0.22), poleMat);
+    door.position.set(0, 1.35, 0.18);
+
     const signCanvas = document.createElement('canvas');
     signCanvas.width = 512;
     signCanvas.height = 96;
@@ -1313,29 +1380,30 @@ export function buildCityMeshes(params: {
     sctx.lineWidth = 6;
     sctx.strokeRect(4, 4, 504, 88);
     sctx.fillStyle = st.accent;
-    sctx.font = 'bold 46px "Barlow Condensed", system-ui, sans-serif';
+    sctx.font = 'bold 42px Georgia, "Times New Roman", serif';
     sctx.textAlign = 'center';
     sctx.textBaseline = 'middle';
     sctx.fillText(st.shortLabel, 256, 50);
     const sTex = configureTex(new THREE.CanvasTexture(signCanvas), maxAniso);
     const board = new THREE.Mesh(
-      new THREE.PlaneGeometry(11.6, 2.15),
-      new THREE.MeshBasicMaterial({ map: sTex, side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(11.4, 1.9),
+      new THREE.MeshBasicMaterial({ map: sTex })
     );
-    board.position.set(0, 5.75, 3.2);
-    // Glowing entry beacon ring on sidewalk so players spot enterable venues instantly
-    const beacon = new THREE.Mesh(
-      new THREE.RingGeometry(1.4, 2.0, 20).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: st.accent, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
-    );
-    beacon.position.set(0, 0.14, 5.4);
-    sg.add(baseWall, awning, glass, board, beacon);
-    group.add(sg);
-  }
+    board.position.set(0, 5.15, 0.24);
 
-  // ── 8. Multi-part Instanced Boulevard Trees (Atmosphere & Depth) ──
+    // Subtle sidewalk entry ring right in front of the ground-floor doorway
+    const beacon = new THREE.Mesh(
+      new THREE.RingGeometry(1.2, 1.7, 20).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: st.accent, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+    );
+    beacon.position.set(0, 0.12, 2.8);
+    sg.add(awning, glass, door, board, beacon);
+    group.add(sg);
+  });
+
+  // ── 8. Multi-part Instanced Boulevard Trees STRICTLY on Sidewalk Edges (NEVER on Roads!) ──
   const treeSpots: Array<[number, number, number]> = [];
-  for (let i = 0; i < groundCorridors.length && treeSpots.length < 360; i += 2) {
+  for (let i = 0; i < groundCorridors.length && treeSpots.length < 420; i += 1) {
     const c = groundCorridors[i];
     const len = Math.hypot(c.bx - c.ax, c.bz - c.az);
     if (len < 16) continue;
@@ -1343,12 +1411,13 @@ export function buildCityMeshes(params: {
     const dz = (c.bz - c.az) / len;
     const nx = -dz;
     const nz = dx;
-    const side = i % 4 === 0 ? 1 : -1;
-    const tx = (c.ax + c.bx) * 0.5 + nx * side * (c.halfW + 3.8);
-    const tz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 3.8);
-    if (params.intersections.some((n) => Math.hypot(tx - n.x, tz - n.z) < n.boxHalfW + 8)) continue;
-    if (treeSpots.some(([ox, oz]) => Math.hypot(tx - ox, tz - oz) < 12)) continue;
-    if (placedBuildings.some((b) => tx > b.minX - 2 && tx < b.maxX + 2 && tz > b.minZ - 2 && tz < b.maxZ + 2)) {
+    const side = i % 2 === 0 ? 1 : -1;
+    const tx = (c.ax + c.bx) * 0.5 + nx * side * (c.halfW + 3.4);
+    const tz = (c.az + c.bz) * 0.5 + nz * side * (c.halfW + 3.4);
+    if (tz > lakeOntarioShoreZ(tx) - 10) continue;
+    if (!isSafeSidewalkPoint(tx, tz, groundCorridors, params.intersections, 1.5)) continue;
+    if (treeSpots.some(([ox, oz]) => Math.hypot(tx - ox, tz - oz) < 14)) continue;
+    if (placedBuildings.some((b) => tx > b.minX - 2.2 && tx < b.maxX + 2.2 && tz > b.minZ - 2.2 && tz < b.maxZ + 2.2)) {
       continue;
     }
     treeSpots.push([tx, tz, 0.85 + infillRng(i * 17) * 0.45]);
@@ -1391,7 +1460,7 @@ export function buildCityMeshes(params: {
 
   // ── 9. Clean Instanced Sidewalk Crowd (Obeys Red Pedestrian Signals!) ──
   const walkableCorridors = groundCorridors.filter((c) => Math.hypot(c.bx - c.ax, c.bz - c.az) > 12);
-  const PED_COUNT = Math.min(900, Math.max(240, walkableCorridors.length * 2));
+  const PED_COUNT = Math.min(1400, Math.max(480, walkableCorridors.length * 3));
   const pedTorso = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.52, 0.88, 0.32),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }),

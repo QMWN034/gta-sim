@@ -78,11 +78,18 @@ export function clampToCorridors(
     const dist = Math.hypot(x - cx, z - cz);
     const y = seg.yStart + (seg.yEnd - seg.yStart) * u;
 
-    // Smooth layer hysteresis: keep ramps accessible from both ground & elevated deck,
-    // while preventing ground roads from snapping players down mid-freeway.
+    // Strict layer separation: NEVER suck a ground driver up onto an elevated ramp or highway!
+    // Players can only enter a ramp at its ground-level street apron (y < 2.2) OR from the top deck (refY > 7.8).
     const yDiff = Math.abs(y - refY);
-    if (!seg.isRamp && yDiff > 4.4) continue;
-    const layerPenalty = seg.isRamp ? Math.min(yDiff, 2.2) * 0.2 : yDiff * 2.4;
+    if (!seg.isRamp) {
+      if (yDiff > 3.6) continue;
+    } else {
+      const onStreetApron = refY < 2.5 && y < 2.1 && dist <= seg.halfW + 1.8;
+      const onTopMerge = refY > 7.5 && y > 7.6 && dist <= seg.halfW + 3.5;
+      const alreadyOnRamp = yDiff <= 1.9 && dist <= seg.halfW + 2.2;
+      if (!onStreetApron && !onTopMerge && !alreadyOnRamp) continue;
+    }
+    const layerPenalty = yDiff * (seg.isRamp ? 1.8 : 3.2);
     const score = dist + layerPenalty;
 
     if (score < bestScore) {

@@ -19,7 +19,8 @@ import {
   type TtcRoute,
 } from '@/sim/roadNetwork';
 import { buildCityMeshes, type CrowdTrafficRig } from '@/scene/cityBuilder';
-import { buildTorontoDistrict } from '@/scene/torontoDistrict';
+import { buildTorontoDistrict, lakeOntarioShoreZ } from '@/scene/torontoDistrict';
+import { buildTrafficCrowd, type TrafficCrowdSystem } from '@/scene/trafficCrowd';
 import { createSkyAtmosphere, getSunDirection } from '@/scene/skyAtmosphere';
 import { loadAssetPack, type LoadedAssetPack } from '@/scene/realAssets';
 import {
@@ -43,6 +44,14 @@ import {
   type ApproachingSignalInfo,
   type TimeOfDay,
 } from '@/components/SimControlsHud';
+import { LoadingScreen } from '@/components/LoadingScreen';
+import {
+  DEFAULT_ACCIDENT_SETTINGS,
+  PED_ACCIDENT_STORY,
+  type AccidentSettings,
+  type PedStoryNode,
+  type StoryChoice,
+} from '@/sim/accidentStory';
 import voicePack from '@/config/voicePack.json';
 import {
   createTorontoNpcProfile,
@@ -175,6 +184,15 @@ export default function Home() {
   const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
+  const [isLoading, setIsLoading] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
+  const [showRulesDrawer, setShowRulesDrawer] = useState(false);
+  const [accidentSettings, setAccidentSettings] = useState<AccidentSettings>(DEFAULT_ACCIDENT_SETTINGS);
+  const [policeActive, setPoliceActive] = useState(false);
+  const [policeTimer, setPoliceTimer] = useState(0);
+  const [policeDist, setPoliceDist] = useState<number | null>(null);
+  const [pedStory, setPedStory] = useState<PedStoryNode | null>(null);
+
   const [hud, setHud] = useState<{
     speedKmh: number;
     speedLimit: number;
@@ -204,6 +222,12 @@ export default function Home() {
   const impoundRef = useRef<number>(impoundSec);
   const voiceRef = useRef<string>(selectedVoiceId);
   const minimapVisibleRef = useRef<boolean>(showMinimap);
+  const loadingRef = useRef<boolean>(isLoading);
+  const accidentSettingsRef = useRef<AccidentSettings>(accidentSettings);
+  const policeActiveRef = useRef<boolean>(policeActive);
+  const pedStoryRef = useRef<PedStoryNode | null>(pedStory);
+  const startPoliceChaseRef = useRef<() => void>(() => {});
+  const clearPoliceChaseRef = useRef<() => void>(() => {});
   const toastTimerRef = useRef<number>(0);
   const subtitleTimerRef = useRef<number>(0);
   const actionQueueRef = useRef<
@@ -249,6 +273,18 @@ export default function Home() {
   useEffect(() => {
     minimapVisibleRef.current = showMinimap;
   }, [showMinimap]);
+  useEffect(() => {
+    loadingRef.current = isLoading;
+  }, [isLoading]);
+  useEffect(() => {
+    accidentSettingsRef.current = accidentSettings;
+  }, [accidentSettings]);
+  useEffect(() => {
+    policeActiveRef.current = policeActive;
+  }, [policeActive]);
+  useEffect(() => {
+    pedStoryRef.current = pedStory;
+  }, [pedStory]);
 
   const showToast = useCallback(
     (title: string, detail: string | undefined, tone: 'neutral' | 'warn' | 'good' = 'neutral') => {
@@ -335,17 +371,46 @@ export default function Home() {
     [showToast]
   );
 
+  const handleStoryChoice = useCallback(
+    (choice: StoryChoice) => {
+      if (choice.lifeDelta) {
+        setLife((prev) => Math.max(0, Math.min(100, prev + choice.lifeDelta)));
+      }
+      if (choice.respectDelta) {
+        setRespect((prev) => Math.max(0, Math.min(100, prev + choice.respectDelta)));
+      }
+      if (choice.cashDelta) {
+        setCash((prev) => Math.max(0, prev + choice.cashDelta));
+      }
+      if (choice.demeritDelta) {
+        addDemerits(choice.demeritDelta, 'Pedestrian Incident');
+      }
+      showSubtitle('Accident Scene', choice.outcomeText);
+      if (choice.triggersPolice && accidentSettingsRef.current.policeEnabled) {
+        startPoliceChaseRef.current();
+      }
+      if (choice.advancesTo && PED_ACCIDENT_STORY[choice.advancesTo]) {
+        setPedStory(PED_ACCIDENT_STORY[choice.advancesTo]);
+      } else {
+        setPedStory(null);
+      }
+    },
+    [addDemerits, showSubtitle]
+  );
+
   const applyChoiceRef = useRef(applyChoice);
+  const handleStoryChoiceRef = useRef(handleStoryChoice);
   const addDemeritsRef = useRef(addDemerits);
   const showToastRef = useRef(showToast);
   const showSubtitleRef = useRef(showSubtitle);
 
   useEffect(() => {
     applyChoiceRef.current = applyChoice;
+    handleStoryChoiceRef.current = handleStoryChoice;
     addDemeritsRef.current = addDemerits;
     showToastRef.current = showToast;
     showSubtitleRef.current = showSubtitle;
-  }, [applyChoice, addDemerits, showToast, showSubtitle]);
+  }, [applyChoice, handleStoryChoice, addDemerits, showToast, showSubtitle]);
 
   // Impound countdown timer
   useEffect(() => {
@@ -480,7 +545,43 @@ export default function Home() {
     const corridorById = new Map<number, RoadCorridor>();
     let facadeMats: THREE.MeshStandardMaterial[] = [];
     let crowdRig: CrowdTrafficRig | null = null;
+    let trafficCrowd: TrafficCrowdSystem | null = null;
     let assetPack: LoadedAssetPack | null = null;
+
+    // Shared glowing gold halo marking Interactive NPCs vs. plain Ambient NPC Bots
+    const npcHaloGeo = new THREE.RingGeometry(0.28, 0.4, 16).rotateX(-Math.PI / 2);
+    const npcHaloMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+
+    // Toronto Police Pursuit Cruiser with flashing red/blue lightbar
+    const policeCruiser = buildDetailedVehicle(PLAYER_VEHICLES.sedan, false, '#0f172a');
+    policeCruiser.root.visible = false;
+    const barBase = new THREE.Mesh(
+      new THREE.BoxGeometry(1.16, 0.14, 0.3),
+      new THREE.MeshBasicMaterial({ color: '#111827' })
+    );
+    barBase.position.set(0, 1.56, 0.08);
+    const redLightMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+    const blueLightMat = new THREE.MeshBasicMaterial({ color: '#3b82f6' });
+    const redBulb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.24), redLightMat);
+    redBulb.position.set(-0.34, 1.62, 0.08);
+    const blueBulb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.24), blueLightMat);
+    blueBulb.position.set(0.34, 1.62, 0.08);
+    policeCruiser.root.add(barBase, redBulb, blueBulb);
+    scene.add(policeCruiser.root);
+
+    let policeX = 0;
+    let policeY = 0.62;
+    let policeZ = 0;
+    let policeYaw = 0;
+    let policeTimeLeft = 0;
+    let policeElapsed = 0;
+    let hitCooldown = 0;
+    let pedHitCooldown = 0;
 
     const peds: PedActor[] = [];
     const traffic: TrafficActor[] = [];
@@ -546,6 +647,45 @@ export default function Home() {
     const lastPenaltyByNode = new Map<number, number>();
     let cleanStreakCount = 0;
 
+    const clearPoliceChase = () => {
+      policeActiveRef.current = false;
+      policeTimeLeft = 0;
+      policeElapsed = 0;
+      policeCruiser.root.visible = false;
+      setPoliceActive(false);
+      setPoliceTimer(0);
+      setPoliceDist(null);
+    };
+
+    const startPoliceChase = () => {
+      if (!accidentSettingsRef.current.policeEnabled) return;
+      const baseX = modeRef.current === 'foot' ? footX : carX;
+      const baseZ = modeRef.current === 'foot' ? footZ : carZ;
+      const baseY = modeRef.current === 'foot' ? footY : carY;
+      const baseYaw = modeRef.current === 'foot' ? footYaw : carYaw;
+      policeX = baseX - Math.sin(baseYaw) * 56;
+      policeZ = baseZ - Math.cos(baseYaw) * 56;
+      policeY = baseY;
+      policeYaw = baseYaw;
+      policeTimeLeft = 22;
+      policeElapsed = 0;
+      policeActiveRef.current = true;
+      policeCruiser.root.visible = true;
+      policeCruiser.root.position.set(policeX, policeY, policeZ);
+      policeCruiser.root.rotation.y = policeYaw;
+      setPoliceActive(true);
+      setPoliceTimer(22);
+      setPoliceDist(56);
+      showToastRef.current(
+        'TORONTO POLICE DISPATCHED',
+        `Escape within 22s or face -$${accidentSettingsRef.current.escapeFineCad} & +${accidentSettingsRef.current.escapeDemerits} pts`,
+        'warn'
+      );
+    };
+
+    startPoliceChaseRef.current = startPoliceChase;
+    clearPoliceChaseRef.current = clearPoliceChase;
+
     loadBakedMap('/maps/downtown-core.json')
       .then((data) => {
         if (disposed) return;
@@ -556,6 +696,7 @@ export default function Home() {
         ttcRoutes = clean.ttcRoutes;
         corridorById.clear();
         for (const c of corridors) corridorById.set(c.id, c);
+        setMapReady(true);
 
         // Place player cleanly on a downtown road facing the skyline & CN Tower
         carX = clean.spawn.x;
@@ -614,6 +755,9 @@ export default function Home() {
             pantsColor: peds.length % 3 === 0 ? '#334155' : '#18181b',
             hatColor: hats[peds.length % hats.length],
           });
+          const halo = new THREE.Mesh(npcHaloGeo, npcHaloMat);
+          halo.position.set(0, 2.22, 0);
+          human.root.add(halo);
           human.root.position.set(px, 0.56, pz);
           scene.add(human.root);
           peds.push({
@@ -716,8 +860,18 @@ export default function Home() {
             });
           }
         };
-        spawnTrafficOn(highwaySegs, 60, true);
-        spawnTrafficOn(citySegs, 160, false);
+        spawnTrafficOn(highwaySegs, 12, true);
+        spawnTrafficOn(citySegs, 24, false);
+
+        // High-performance instanced 2,200 bidirectional LHD vehicles + 160 bicycles!
+        trafficCrowd = buildTrafficCrowd({
+          corridors,
+          groundCorridors,
+          corridorById,
+          vehicleCount: 2200,
+          bikeCount: 160,
+        });
+        scene.add(trafficCrowd.group);
 
         if (!isSoftwareGl) {
           renderer.compile(scene, camera);
@@ -743,13 +897,16 @@ export default function Home() {
         setActiveNpc(null);
         setOpenStore(null);
         setShowVoiceDrawer(false);
+        setShowRulesDrawer(false);
         return;
       }
       if (e.key === '7') {
-        setDemerits(0);
-        impoundRef.current = 0;
-        setImpoundSec(0);
-        showToastRef.current('RECORD CLEARED', 'Demerit points reset to 0', 'good');
+        if (loadingRef.current) {
+          loadingRef.current = false;
+          setIsLoading(false);
+        } else {
+          setShowRulesDrawer((v) => !v);
+        }
         return;
       }
       const k = e.key.toLowerCase();
@@ -832,6 +989,27 @@ export default function Home() {
 
       ctx.fillStyle = '#0e131b';
       ctx.fillRect(0, 0, w, h);
+
+      // Lake Ontario waterfront polygon south of Queens Quay West shoreline
+      const worldLeft = px - cx / scale;
+      const worldRight = px + cx / scale;
+      const shoreLeftY = cy + (lakeOntarioShoreZ(worldLeft) - pz) * scale;
+      const shoreRightY = cy + (lakeOntarioShoreZ(worldRight) - pz) * scale;
+      ctx.fillStyle = '#0e4f7a';
+      ctx.beginPath();
+      ctx.moveTo(0, shoreLeftY);
+      ctx.lineTo(w, shoreRightY);
+      ctx.lineTo(w, h + 10);
+      ctx.lineTo(0, h + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, shoreLeftY);
+      ctx.lineTo(w, shoreRightY);
+      ctx.stroke();
 
       // Ground roads
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
@@ -941,6 +1119,16 @@ export default function Home() {
         ctx.fill();
       }
 
+      // Flashing Toronto Police cruiser dot during active pursuit
+      if (policeActiveRef.current) {
+        const polX = Math.max(6, Math.min(w - 6, cx + (policeX - px) * scale));
+        const polY = Math.max(6, Math.min(h - 6, cy + (policeZ - pz) * scale));
+        ctx.fillStyle = Math.floor(elapsedSec * 8) % 2 === 0 ? '#ef4444' : '#3b82f6';
+        ctx.beginPath();
+        ctx.arc(polX, polY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Player heading arrow
       ctx.save();
       ctx.translate(cx, cy);
@@ -983,6 +1171,8 @@ export default function Home() {
 
       if (speedTicketCooldown > 0) speedTicketCooldown -= dt;
       if (ambientVoiceCooldown > 0) ambientVoiceCooldown -= dt;
+      if (hitCooldown > 0) hitCooldown -= dt;
+      if (pedHitCooldown > 0) pedHitCooldown -= dt;
       if (boostTimerRef.current > 0) boostTimerRef.current = Math.max(0, boostTimerRef.current - dt);
 
       // Force player out of car if impounded
@@ -1016,8 +1206,11 @@ export default function Home() {
       }
       district.update(tod, elapsedSec);
 
-      // Update live traffic signals + 900 signal-obeying instanced sidewalk pedestrians!
+      // Update live traffic signals + 1,400 signal-obeying instanced sidewalk pedestrians!
       crowdRig?.update(elapsedSec, dt);
+
+      // Update 2,200 bidirectional Canadian LHD vehicles + 160 street-edge bikes!
+      trafficCrowd?.update(elapsedSec, dt);
 
       // ── Update GO Transit Trains on elevated Lakeshore Rail Corridor (brief stop at Union x=100) ──
       for (const gt of goTrains) {
@@ -1286,9 +1479,15 @@ export default function Home() {
             addDemeritsRef.current(2, 'Street Fight');
           }
         } else if (act === 'choose1' || act === 'choose2' || act === 'choose3') {
+          const idx = act === 'choose1' ? 0 : act === 'choose2' ? 1 : 2;
+          const story = pedStoryRef.current;
+          if (story) {
+            const ch = story.choices[idx];
+            if (ch) handleStoryChoiceRef.current(ch);
+            continue;
+          }
           const npc = activeNpcRef.current;
           if (npc) {
-            const idx = act === 'choose1' ? 0 : act === 'choose2' ? 1 : 2;
             const opt = npc.options[idx];
             if (opt) {
               applyChoiceRef.current(opt);
@@ -1416,9 +1615,59 @@ export default function Home() {
         }
 
         const kmhNow = Math.abs(speed) * 3.6;
-        if (kmhNow > speedLimit + 28 && speedTicketCooldown <= 0) {
+        if (
+          accidentSettingsRef.current.strictSpeeding &&
+          kmhNow > speedLimit + 28 &&
+          speedTicketCooldown <= 0
+        ) {
           speedTicketCooldown = 8.0;
           addDemeritsRef.current(3, `Speeding ${Math.round(kmhNow)} km/h`);
+        }
+
+        // ── Accident Detection: Vehicle Hit (-20 Respect + Police Pursuit) & Ped Help Story ──
+        if (accidentSettingsRef.current.enabled && !pedStoryRef.current && !loadingRef.current) {
+          if (hitCooldown <= 0 && Math.abs(speed) > 4.5) {
+            let hitCar = Boolean(trafficCrowd?.checkPlayerHit(nextX, carY, nextZ, 2.75));
+            if (!hitCar) {
+              for (let ti = 0; ti < traffic.length; ti++) {
+                const tPos = traffic[ti].rig.root.position;
+                if (Math.abs(tPos.y - carY) > 3.0) continue;
+                if (Math.hypot(tPos.x - nextX, tPos.z - nextZ) < 2.85) {
+                  hitCar = true;
+                  break;
+                }
+              }
+            }
+            if (hitCar) {
+              hitCooldown = 2.4;
+              speed *= -0.32;
+              void playTorontoSfx('crash');
+              const loss = accidentSettingsRef.current.carHitRespectLoss;
+              setRespect((r) => Math.max(0, r - loss));
+              if (accidentSettingsRef.current.policeEnabled && !policeActiveRef.current) {
+                startPoliceChase();
+              } else {
+                showToastRef.current('VEHICLE COLLISION', `-${loss} Social Points`, 'warn');
+              }
+            }
+          }
+
+          if (pedHitCooldown <= 0 && Math.abs(speed) > 2.8 && carY < 2.2) {
+            const bumped = findNearestPed(nextX, nextZ, 2.2);
+            if (bumped) {
+              pedHitCooldown = 3.5;
+              speed *= 0.08;
+              bumped.startleTimer = 1.4;
+              setRespect((r) => Math.max(0, r - 10));
+              void playTorontoSfx('crash');
+              if (accidentSettingsRef.current.pedStoryEnabled) {
+                setPedStory(PED_ACCIDENT_STORY.start);
+                setActiveNpc(null);
+              } else {
+                showToastRef.current('PEDESTRIAN BUMP', '-10 Social Points', 'warn');
+              }
+            }
+          }
         }
 
         carX = nextX;
@@ -1560,6 +1809,61 @@ export default function Home() {
         }
       }
 
+      // ── Update Toronto Police Pursuit Cruiser ──
+      if (policeActiveRef.current) {
+        if (!accidentSettingsRef.current.policeEnabled) {
+          clearPoliceChase();
+        } else {
+          policeElapsed += dt;
+          policeTimeLeft -= dt;
+          const chaseTargetX = modeRef.current === 'foot' ? footX : carX;
+          const chaseTargetZ = modeRef.current === 'foot' ? footZ : carZ;
+          const chaseTargetY = modeRef.current === 'driving' && carY > 4.5 ? carY : 0.62;
+          const pdx = chaseTargetX - policeX;
+          const pdz = chaseTargetZ - policeZ;
+          const pDist = Math.hypot(pdx, pdz);
+          if (pDist > 1) {
+            const pSpeed = 19.2;
+            policeX += (pdx / pDist) * pSpeed * dt;
+            policeZ += (pdz / pDist) * pSpeed * dt;
+            policeYaw = Math.atan2(pdx, pdz);
+          }
+          policeY = THREE.MathUtils.damp(policeY, chaseTargetY, 8, dt);
+          policeCruiser.root.position.set(policeX, policeY, policeZ);
+          policeCruiser.root.rotation.y = policeYaw;
+          policeCruiser.spinWheels(19.2 * dt);
+
+          const flash = Math.floor(elapsedSec * 10) % 2 === 0;
+          redLightMat.color.set(flash ? '#ff2a2a' : '#450a0a');
+          blueLightMat.color.set(flash ? '#172554' : '#3b82f6');
+
+          if (policeElapsed > 2.5 && pDist < 8.5) {
+            const fine = accidentSettingsRef.current.escapeFineCad;
+            const dem = accidentSettingsRef.current.escapeDemerits;
+            clearPoliceChase();
+            speed = 0;
+            setCash((c) => Math.max(0, c - fine));
+            addDemeritsRef.current(dem, 'Busted by Toronto Police');
+            showToastRef.current(
+              'BUSTED BY POLICE',
+              `-$${fine} CAD & +${dem} demerit points`,
+              'warn'
+            );
+          } else if (policeTimeLeft <= 0 || (policeElapsed > 6 && pDist > 140)) {
+            const fine = accidentSettingsRef.current.escapeFineCad;
+            const dem = accidentSettingsRef.current.escapeDemerits;
+            clearPoliceChase();
+            setCash((c) => Math.max(0, c - fine));
+            addDemeritsRef.current(dem, 'Evaded Police');
+            showToastRef.current(
+              'ESCAPED PURSUIT',
+              `Plate logged: -$${fine} CAD & +${dem} demerits`,
+              'warn'
+            );
+          }
+        }
+      }
+
       // ── Dynamic Camera Choreography + Sky/Sun Tracking ──
       const targetX = modeRef.current === 'driving' ? carX : footX;
       const targetY = modeRef.current === 'driving' ? carY + 1.4 : footY + 1.55;
@@ -1633,6 +1937,11 @@ export default function Home() {
       if (hudTimer >= 0.09) {
         hudTimer = 0;
         drawMinimap(targetX, targetZ, targetYaw, elapsedSec);
+
+        if (policeActiveRef.current) {
+          setPoliceTimer(Math.max(0, Math.ceil(policeTimeLeft)));
+          setPoliceDist(Math.round(Math.hypot(targetX - policeX, targetZ - policeZ)));
+        }
 
         // Nearby enterable ground-floor storefront detection
         let closestStore: TorontoStorefront | null = null;
@@ -1713,6 +2022,15 @@ export default function Home() {
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      trafficCrowd?.dispose();
+      npcHaloGeo.dispose();
+      npcHaloMat.dispose();
+      barBase.geometry.dispose();
+      (barBase.material as THREE.Material).dispose();
+      redBulb.geometry.dispose();
+      blueBulb.geometry.dispose();
+      redLightMat.dispose();
+      blueLightMat.dispose();
       assetPack?.dispose();
       sky.dispose();
       envTarget.dispose();
@@ -1731,6 +2049,31 @@ export default function Home() {
             <div className="font-display text-2xl font-semibold">Graphics Context Paused</div>
             <p className="mt-1 text-sm text-zinc-400">Restoring the Toronto skyline…</p>
           </div>
+        </div>
+      )}
+
+      {isLoading && (
+        <LoadingScreen
+          ready={mapReady}
+          onSkip={() => {
+            loadingRef.current = false;
+            setIsLoading(false);
+          }}
+        />
+      )}
+
+      {policeActive && (
+        <div className="pointer-events-none fixed top-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-4 border-x-4 border-x-red-500 border-y border-zinc-700 bg-[#0e1116]/95 px-5 py-2.5 text-zinc-100 shadow-2xl">
+          <div className="h-2.5 w-2.5 rounded-full bg-red-500 animate-ping" />
+          <div className="text-center">
+            <div className="text-sm font-bold tracking-wider text-white">
+              TORONTO POLICE PURSUIT
+            </div>
+            <div className="text-[11px] text-zinc-300 tabular-nums">
+              {policeTimer}s remaining · Cruiser {policeDist ?? '--'}m away · Escape penalty: -${accidentSettings.escapeFineCad} & +{accidentSettings.escapeDemerits} pts
+            </div>
+          </div>
+          <div className="h-2.5 w-2.5 rounded-full bg-blue-500 animate-ping" />
         </div>
       )}
 
@@ -1772,9 +2115,216 @@ export default function Home() {
           setWaypoint({ x, z, label });
           showToast('GPS SET', `Follow gold beacon to ${label}`, 'neutral');
         }}
-        toast={toast}
+        toast={policeActive ? null : toast}
         onToggleVoices={() => setShowVoiceDrawer((v) => !v)}
       />
+
+      {/* Pedestrian Collision Branching Help Story */}
+      {pedStory && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg border border-amber-500/70 bg-[#0e1116] text-zinc-100 shadow-2xl">
+            <div className="border-b border-zinc-800 px-5 py-4" style={{ borderTop: '4px solid #e5a00d' }}>
+              <div className="text-[11px] uppercase tracking-widest text-amber-400">
+                {pedStory.speaker}
+              </div>
+              <h2 className="mt-0.5 text-2xl font-bold text-white">{pedStory.title}</h2>
+            </div>
+            <div className="p-5">
+              <p className="text-sm leading-relaxed text-zinc-200">{pedStory.prompt}</p>
+              <div className="mt-4 flex flex-col gap-2">
+                {pedStory.choices.map((ch) => (
+                  <button
+                    key={ch.key}
+                    type="button"
+                    onClick={() => handleStoryChoice(ch)}
+                    className="flex items-start justify-between gap-3 border border-zinc-700 bg-zinc-900/80 px-3.5 py-2.5 text-left text-xs transition-colors hover:border-amber-400 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <span>
+                      <span className="mr-2 font-bold text-amber-400">[{ch.key}]</span>
+                      {ch.label}
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">
+                      {ch.respectDelta >= 0 ? `+${ch.respectDelta}` : ch.respectDelta} Rep
+                      {ch.cashDelta !== 0 ? ` · ${ch.cashDelta}$` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Key [7] Accident Logic, Police Rules & Recovery Settings Drawer */}
+      {showRulesDrawer && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md border border-zinc-700 bg-[#0e1116] text-zinc-100 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4" style={{ borderTop: '4px solid #e5a00d' }}>
+              <div>
+                <h2 className="text-xl font-bold text-white">Accident &amp; Police Rules</h2>
+                <p className="text-[11px] text-zinc-400">Toggle with key [7] at any time</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRulesDrawer(false)}
+                className="px-2 py-1 text-xs text-zinc-400 hover:text-white cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              {(
+                [
+                  ['enabled', 'Vehicle & Pedestrian Accidents'],
+                  ['policeEnabled', 'Toronto Police Pursuit on Hits'],
+                  ['pedStoryEnabled', 'Stop & Help Pedestrian Story'],
+                  ['strictSpeeding', 'Speeding Ticket Enforcement'],
+                ] as const
+              ).map(([key, label]) => {
+                const on = accidentSettings[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() =>
+                      setAccidentSettings((prev) => ({ ...prev, [key]: !prev[key] }))
+                    }
+                    className="flex w-full items-center justify-between border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-left hover:border-zinc-600 cursor-pointer"
+                  >
+                    <span className="text-zinc-200">{label}</span>
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-bold ${
+                        on ? 'bg-emerald-700 text-white' : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {on ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="border border-zinc-800 bg-zinc-900/50 p-2 text-center">
+                  <div className="text-[10px] text-zinc-400">Car Hit Rep</div>
+                  <div className="mt-1 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          carHitRespectLoss: Math.max(0, p.carHitRespectLoss - 5),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="font-bold tabular-nums">-{accidentSettings.carHitRespectLoss}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          carHitRespectLoss: Math.min(50, p.carHitRespectLoss + 5),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <div className="border border-zinc-800 bg-zinc-900/50 p-2 text-center">
+                  <div className="text-[10px] text-zinc-400">Escape Fine</div>
+                  <div className="mt-1 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          escapeFineCad: Math.max(0, p.escapeFineCad - 25),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="font-bold tabular-nums">${accidentSettings.escapeFineCad}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          escapeFineCad: Math.min(500, p.escapeFineCad + 25),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <div className="border border-zinc-800 bg-zinc-900/50 p-2 text-center">
+                  <div className="text-[10px] text-zinc-400">Escape Pts</div>
+                  <div className="mt-1 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          escapeDemerits: Math.max(0, p.escapeDemerits - 1),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="font-bold tabular-nums">+{accidentSettings.escapeDemerits}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAccidentSettings((p) => ({
+                          ...p,
+                          escapeDemerits: Math.min(14, p.escapeDemerits + 1),
+                        }))
+                      }
+                      className="px-1.5 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-2 border-t border-zinc-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDemerits(0);
+                    impoundRef.current = 0;
+                    setImpoundSec(0);
+                    clearPoliceChaseRef.current();
+                    showToast('RECORD CLEARED', 'Demerits, impound & pursuit reset', 'good');
+                  }}
+                  className="flex-1 bg-amber-500 px-3 py-2 font-bold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  Clear Record &amp; Police
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRulesDrawer(false);
+                    setIsLoading(true);
+                  }}
+                  className="border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                >
+                  Instructions
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Interactive Ground-Floor Storefront Interior Modal */}
       {openStore && (

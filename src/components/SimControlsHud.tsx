@@ -494,8 +494,8 @@ export function SimControlsHud({
       <div className="flex items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           {showMinimap && (
-            <div className="overflow-hidden border border-zinc-700/80 bg-[#0b0e13]/92 shadow-lg">
-              <canvas ref={minimapRef} width={186} height={140} className="block h-[140px] w-[186px]" />
+            <div className="w-[210px] self-start overflow-hidden border border-zinc-700/80 bg-[#0b0e13]/92 shadow-lg">
+              <canvas ref={minimapRef} width={210} height={144} className="block h-[144px] w-[210px]" />
             </div>
           )}
 
